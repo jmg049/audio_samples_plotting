@@ -17,5 +17,13 @@ All notable changes to this project are documented here.
 
 ### Fixed
 
+- Waveform decimation spreads its bins evenly. The last bin used to take every
+  leftover sample, which drew a spike at the end of long waveforms.
+- The `dsp_overlays` functions use only windows that lie fully inside the signal.
+  Zero-padded windows past the end used to add points after the audio ends, with
+  falling RMS and flat peak values. Audio shorter than one window gives one value.
+- The `dsp_overlays` functions take `&AudioSamples<'_, T>` with any lifetime; they
+  no longer need a `'static` borrow.
+
 - `PlotUtils::save` with `static-plots` chooses the image format without regard to
   letter case: `plot.SVG` is written as SVG, not PNG.

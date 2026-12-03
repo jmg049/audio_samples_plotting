@@ -3,7 +3,47 @@
 
 use std::num::NonZeroUsize;
 
-use audio_samples::{AudioSamples, StandardSample};
+use audio_samples::operations::traits::AudioStatistics;
+use audio_samples::operations::types::ChannelReduction;
+use audio_samples::{AudioSamples, PaddingMode, StandardSample};
+
+/// Applies `value` to every window that lies fully inside the signal and returns
+/// the window centre times in seconds with the values. Windows whose `value` is
+/// `None` are left out. Audio shorter than one window gives one value for the
+/// whole signal, at its centre.
+fn windowed<T, F>(
+    audio: &AudioSamples<'_, T>,
+    window_size: NonZeroUsize,
+    hop_size: NonZeroUsize,
+    mut value: F,
+) -> (Vec<f64>, Vec<f64>)
+where
+    T: StandardSample,
+    F: FnMut(&AudioSamples<'_, T>) -> Option<f64>,
+{
+    let sample_rate = audio.sample_rate_hz();
+    let n = audio.samples_per_channel().get();
+    let mut times = Vec::new();
+    let mut values = Vec::new();
+    if window_size.get() > n {
+        if let Some(v) = value(audio) {
+            times.push(n as f64 / 2.0 / sample_rate);
+            values.push(v);
+        }
+        return (times, values);
+    }
+    let windows = audio
+        .windows(window_size, hop_size)
+        .with_padding_mode(PaddingMode::Skip);
+    for (idx, window) in windows.enumerate() {
+        if let Some(v) = value(&window) {
+            let centre = idx * hop_size.get() + window_size.get() / 2;
+            times.push(centre as f64 / sample_rate);
+            values.push(v);
+        }
+    }
+    (times, values)
+}
 
 /// Computes RMS (Root Mean Square) amplitude over sliding windows.
 ///
@@ -42,30 +82,15 @@ use audio_samples::{AudioSamples, StandardSample};
 /// ```
 #[inline]
 #[must_use]
-pub fn compute_windowed_rms<'b, T>(
-    audio: &'b AudioSamples<'b, T>,
+pub fn compute_windowed_rms<T>(
+    audio: &AudioSamples<'_, T>,
     window_size: NonZeroUsize,
     hop_size: NonZeroUsize,
 ) -> (Vec<f64>, Vec<f64>)
 where
     T: StandardSample,
 {
-    use audio_samples::operations::traits::AudioStatistics;
-
-    let sample_rate = f64::from(audio.sample_rate().get());
-    let mut time_points = Vec::new();
-    let mut rms_values = Vec::new();
-
-    for (idx, window) in audio.windows(window_size, hop_size).enumerate() {
-        let center_sample = idx * hop_size.get() + window_size.get() / 2;
-        let time = center_sample as f64 / sample_rate;
-        let rms = window.rms();
-
-        time_points.push(time);
-        rms_values.push(rms);
-    }
-
-    (time_points, rms_values)
+    windowed(audio, window_size, hop_size, |window| Some(window.rms()))
 }
 
 /// Computes peak (maximum absolute amplitude) over sliding windows.
@@ -105,31 +130,17 @@ where
 /// ```
 #[inline]
 #[must_use]
-pub fn compute_windowed_peak<'a, 'iter, T>(
-    audio: &'iter AudioSamples<'a, T>,
+pub fn compute_windowed_peak<T>(
+    audio: &AudioSamples<'_, T>,
     window_size: NonZeroUsize,
     hop_size: NonZeroUsize,
 ) -> (Vec<f64>, Vec<f64>)
 where
     T: StandardSample,
-    'iter: 'a,
 {
-    use audio_samples::operations::traits::AudioStatistics;
-
-    let sample_rate = f64::from(audio.sample_rate().get());
-    let mut time_points = Vec::new();
-    let mut peak_values = Vec::new();
-
-    for (idx, window) in audio.windows(window_size, hop_size).enumerate() {
-        let center_sample = idx * hop_size.get() + window_size.get() / 2;
-        let time = center_sample as f64 / sample_rate;
-        let peak = window.peak();
-
-        time_points.push(time);
-        peak_values.push(peak.to_f64().unwrap_or(0.0));
-    }
-
-    (time_points, peak_values)
+    windowed(audio, window_size, hop_size, |window| {
+        window.peak().to_f64()
+    })
 }
 
 /// Computes zero-crossing rate (ZCR) over sliding windows.
@@ -170,30 +181,17 @@ where
 /// ```
 #[inline]
 #[must_use]
-pub fn compute_windowed_zcr<'a, T>(
-    audio: &'a AudioSamples<'a, T>,
+pub fn compute_windowed_zcr<T>(
+    audio: &AudioSamples<'_, T>,
     window_size: NonZeroUsize,
     hop_size: NonZeroUsize,
 ) -> (Vec<f64>, Vec<f64>)
 where
     T: StandardSample,
 {
-    use audio_samples::operations::traits::AudioStatistics;
-
-    let sample_rate = f64::from(audio.sample_rate().get());
-    let mut time_points = Vec::new();
-    let mut zcr_values = Vec::new();
-
-    for (idx, window) in audio.windows(window_size, hop_size).enumerate() {
-        let center_sample = idx * hop_size.get() + window_size.get() / 2;
-        let time = center_sample as f64 / sample_rate;
-        let zcr = window.zero_crossing_rate();
-
-        time_points.push(time);
-        zcr_values.push(zcr);
-    }
-
-    (time_points, zcr_values)
+    windowed(audio, window_size, hop_size, |window| {
+        Some(window.zero_crossing_rate())
+    })
 }
 
 /// Computes signal energy over sliding windows.
@@ -232,33 +230,17 @@ where
 /// ```
 #[inline]
 #[must_use]
-pub fn compute_windowed_energy<'a, T>(
-    audio: &'a AudioSamples<'a, T>,
+pub fn compute_windowed_energy<T>(
+    audio: &AudioSamples<'_, T>,
     window_size: NonZeroUsize,
     hop_size: NonZeroUsize,
 ) -> (Vec<f64>, Vec<f64>)
 where
     T: StandardSample,
 {
-    use audio_samples::operations::traits::AudioStatistics;
-
-    let sample_rate = f64::from(audio.sample_rate().get());
-    let mut time_points = Vec::new();
-    let mut energy_values = Vec::new();
-
-    for (idx, window) in audio.windows(window_size, hop_size).enumerate() {
-        let center_sample = idx * hop_size.get() + window_size.get() / 2;
-        let time = center_sample as f64 / sample_rate;
-
-        // Compute energy as RMS squared (proportional to power)
-        let rms = window.rms();
-        let energy = rms * rms;
-
-        time_points.push(time);
-        energy_values.push(energy);
-    }
-
-    (time_points, energy_values)
+    windowed(audio, window_size, hop_size, |window| {
+        Some(window.rms().powi(2))
+    })
 }
 
 /// Computes spectral centroid over sliding windows.
@@ -304,34 +286,17 @@ where
 /// ```
 #[inline]
 #[must_use]
-pub fn compute_windowed_spectral_centroid<'a, T>(
-    audio: &'a AudioSamples<'a, T>,
+pub fn compute_windowed_spectral_centroid<T>(
+    audio: &AudioSamples<'_, T>,
     window_size: NonZeroUsize,
     hop_size: NonZeroUsize,
 ) -> (Vec<f64>, Vec<f64>)
 where
     T: StandardSample,
 {
-    use audio_samples::operations::traits::AudioStatistics;
-
-    let sample_rate = audio.sample_rate_hz();
-    let mut time_points = Vec::new();
-    let mut centroid_values = Vec::new();
-
-    for (idx, window) in audio.windows(window_size, hop_size).enumerate() {
-        let center_sample = idx * hop_size.get() + window_size.get() / 2;
-        let time = center_sample as f64 / sample_rate;
-
-        // Compute spectral centroid for this window
-        if let Ok(centroid) =
-            window.spectral_centroid(audio_samples::operations::types::ChannelReduction::First)
-        {
-            time_points.push(time);
-            centroid_values.push(centroid);
-        }
-    }
-
-    (time_points, centroid_values)
+    windowed(audio, window_size, hop_size, |window| {
+        window.spectral_centroid(ChannelReduction::First).ok()
+    })
 }
 
 /// Computes spectral rolloff frequency over sliding windows.
@@ -379,35 +344,64 @@ where
 /// ```
 #[inline]
 #[must_use]
-pub fn compute_windowed_spectral_rolloff<'a, 'iter, T>(
-    audio: &'iter AudioSamples<'a, T>,
+pub fn compute_windowed_spectral_rolloff<T>(
+    audio: &AudioSamples<'_, T>,
     window_size: NonZeroUsize,
     hop_size: NonZeroUsize,
     rolloff_percent: f64,
 ) -> (Vec<f64>, Vec<f64>)
 where
     T: StandardSample,
-    'iter: 'a,
 {
-    use audio_samples::operations::traits::AudioStatistics;
+    windowed(audio, window_size, hop_size, |window| {
+        window
+            .spectral_rolloff(rolloff_percent, ChannelReduction::First)
+            .ok()
+    })
+}
 
-    let sample_rate = audio.sample_rate_hz();
-    let mut time_points = Vec::new();
-    let mut rolloff_values = Vec::new();
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use audio_samples::{nzu, sample_rate};
 
-    for (idx, window) in audio.windows(window_size, hop_size).enumerate() {
-        let center_sample = idx * hop_size.get() + window_size.get() / 2;
-        let time = center_sample as f64 / sample_rate;
+    fn ramp_then_constant() -> AudioSamples<'static, f64> {
+        // 2 s at 8 kHz, constant 0.5 so every full window has RMS and peak 0.5.
+        AudioSamples::new_mono(ndarray::Array1::from_elem(16_000, 0.5), sample_rate!(8000)).unwrap()
+    }
 
-        // Compute spectral rolloff for this window
-        if let Ok(rolloff) = window.spectral_rolloff(
-            rolloff_percent,
-            audio_samples::operations::types::ChannelReduction::First,
-        ) {
-            time_points.push(time);
-            rolloff_values.push(rolloff);
+    /// Every window lies inside the signal: its centre time is within the audio and
+    /// a constant signal gives the same value in every window, also the last ones.
+    #[test]
+    fn windows_stay_inside_the_signal() {
+        let audio = ramp_then_constant();
+        let duration = 2.0;
+        let (w, h) = (nzu!(1024), nzu!(256));
+        let tracks = [
+            compute_windowed_rms(&audio, w, h),
+            compute_windowed_peak(&audio, w, h),
+        ];
+        for (times, values) in tracks {
+            assert!(!times.is_empty());
+            let half = 512.0 / 8000.0;
+            assert!(
+                times
+                    .iter()
+                    .all(|&t| t >= half - 1e-9 && t <= duration - half + 1e-9)
+            );
+            assert!(values.iter().all(|&v| (v - 0.5).abs() < 1e-9), "{values:?}");
         }
     }
 
-    (time_points, rolloff_values)
+    /// Audio shorter than one window gives one value for the whole signal.
+    #[test]
+    fn short_audio_gives_one_window() {
+        let audio =
+            AudioSamples::new_mono(ndarray::Array1::from_elem(100, 0.5), sample_rate!(8000))
+                .unwrap();
+        let (times, rms) = compute_windowed_rms(&audio, nzu!(1024), nzu!(256));
+        assert_eq!(times.len(), 1);
+        assert!((times[0] - 50.0 / 8000.0).abs() < 1e-12);
+        assert!((rms[0] - 0.5).abs() < 1e-12);
+    }
 }

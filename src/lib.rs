@@ -187,24 +187,19 @@ fn decimate_waveform(
         return (time_data.to_vec(), amplitude_data.to_vec());
     }
 
-    // Calculate bin size - we'll output 2 points per bin (min and max)
-    // So we need target_points/2 bins to get approximately target_points output
+    // Two points per bin (min and max). Bin edges are spread evenly over the
+    // input, so every bin covers `n_samples / n_bins` samples, give or take one.
     let n_bins = (target_points / 2).max(1);
-    let bin_size = n_samples / n_bins;
 
     let mut decimated_time = Vec::with_capacity(n_bins * 2);
     let mut decimated_amplitude = Vec::with_capacity(n_bins * 2);
 
     for bin_idx in 0..n_bins {
-        let start_idx = bin_idx * bin_size;
-        let end_idx = if bin_idx == n_bins - 1 {
-            n_samples // Last bin gets all remaining samples
-        } else {
-            ((bin_idx + 1) * bin_size).min(n_samples)
-        };
+        let start_idx = bin_idx * n_samples / n_bins;
+        let end_idx = (bin_idx + 1) * n_samples / n_bins;
 
         if start_idx >= end_idx {
-            break;
+            continue;
         }
 
         // Find min and max in this bin
@@ -811,6 +806,41 @@ where
         params: &lissajous::LissajousParams,
     ) -> AudioSampleResult<lissajous::LissajousPlot> {
         lissajous::create_lissajous_plot(self, params)
+    }
+}
+
+#[cfg(test)]
+mod decimate_tests {
+    use super::decimate_waveform;
+
+    /// Every bin covers about the same number of samples, so the time between
+    /// one bin's points and the next stays near one bin's length, also at the end.
+    #[test]
+    fn last_bin_is_no_wider_than_the_others() {
+        let n: usize = 88_200;
+        let time: Vec<f64> = (0..n).map(|i| i as f64 / 44_100.0).collect();
+        let amp: Vec<f64> = (0..n).map(|i| (i as f64 * 0.1).sin()).collect();
+        let (t, a) = decimate_waveform(&time, &amp, 25_000);
+        assert_eq!(t.len(), a.len());
+        let n_bins = 25_000 / 2;
+        let bin_len = n.div_ceil(n_bins) as f64 / 44_100.0;
+        let widest_gap = t.windows(2).map(|w| w[1] - w[0]).fold(0.0, f64::max);
+        assert!(
+            widest_gap <= 2.0 * bin_len,
+            "gap {widest_gap} s is wider than two bins ({bin_len} s each)"
+        );
+        assert!(*t.last().unwrap() <= time[n - 1]);
+        assert!(t.last().unwrap() > &(time[n - 1] - 2.0 * bin_len));
+    }
+
+    #[test]
+    fn short_input_is_returned_unchanged() {
+        let time = [0.0, 1.0, 2.0];
+        let amp = [0.5, -0.5, 0.25];
+        assert_eq!(
+            decimate_waveform(&time, &amp, 10),
+            (time.to_vec(), amp.to_vec())
+        );
     }
 }
 
