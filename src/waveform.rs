@@ -18,7 +18,7 @@
 //! # Ok::<(), audio_samples::AudioSampleError>(())
 //! ```
 //!
-//! Waveforms take the overlays of [`TimeOverlays`](crate::TimeOverlays).
+//! Waveforms take the overlays of [`TimeOverlays`].
 
 use audio_samples::{AudioSampleResult, AudioSamples, AudioTypeConversion, StandardSample};
 use serde_json::json;
@@ -36,7 +36,7 @@ pub(crate) const PANEL_GAP: f64 = 0.06;
 /// A waveform plot. Made by [`AudioPlotting::plot_waveform`](crate::AudioPlotting::plot_waveform).
 ///
 /// Output it with [`PlotUtils`](crate::PlotUtils) and draw on it with
-/// [`TimeOverlays`](crate::TimeOverlays).
+/// [`TimeOverlays`].
 #[derive(Debug, Clone)]
 pub struct WaveformPlot {
     figure: Figure,

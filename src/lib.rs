@@ -4,7 +4,7 @@
 //! # Quick start
 //!
 //! Import [`AudioPlotting`] to add the plot methods to
-//! [`AudioSamples`](audio_samples::AudioSamples), and [`PlotUtils`] for the output
+//! [`AudioSamples`], and [`PlotUtils`] for the output
 //! methods. Each plot method has a default form and a `_with` form that takes
 //! parameters:
 //!
@@ -449,7 +449,7 @@ pub enum Layout {
 }
 
 /// The plot methods for audio. Implemented for every
-/// [`AudioSamples`](audio_samples::AudioSamples).
+/// [`AudioSamples`].
 ///
 /// Each plot has two methods: `plot_x()` draws with default parameters and
 /// `plot_x_with(&params)` with the given ones. Plotting never changes the audio.
