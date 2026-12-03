@@ -87,6 +87,13 @@
 //!   build script needs a browser and a WebDriver; see `PLOTTING.md`.
 //! - `educational`: [`educational::install_waveform_panels`] adds waveform panels
 //!   to the explanation documents of `audio_samples::educational`.
+//! - `live`: the [`live`] module. A [`live::LivePlot`] updates a plot in a window
+//!   while the program runs, live views draw audio as it arrives, and
+//!   [`live::Controls`] put sliders and buttons beside the plot. The module docs
+//!   describe the lifecycle and the threads.
+//! - `live-streaming`: `live::TapExt::tap` feeds live views from an
+//!   `audio_samples_streaming` source as it is read.
+//! - `live-device`: the live examples play through the default output device.
 pub mod composite;
 pub mod dsp_overlays;
 #[cfg(feature = "educational")]

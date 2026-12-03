@@ -17,7 +17,7 @@ exclude = [".github/", ".pre-commit-config.yaml"]
 [package.metadata.docs.rs]
 # Every feature except `static-plots`, whose build script needs Chrome and network
 # access, neither of which docs.rs has.
-features = ["html_view", "educational"]
+features = ["html_view", "educational", "live-streaming"]
 rustdoc-args = ["--cfg", "docsrs"]
 
 [lints.rust]

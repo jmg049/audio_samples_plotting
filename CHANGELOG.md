@@ -49,8 +49,16 @@ All notable changes to this project are documented here.
 - The `live-streaming` feature: `live::TapExt::tap` feeds live views from an
   `audio_samples_streaming` source as it is read. The `live-device` feature lets
   the live examples play through the default output device.
-- Examples `live_waveform` and `live_filter`. In `live_filter`, sliders tune a
-  filter while the audio plays, and the window shows the input and output.
+- `live::Dashboard`: waveform, spectrogram, level and pitch on linked axes, with
+  sound regions and onsets marked across them, for live audio or a whole
+  recording. `FeatureTracks::speech` and `onsets` add the regions and onsets to
+  any feature tracks.
+- `LivePlot::restyle` and `set_visible` change trace properties in place.
+  `LivePlot::page_errors` and `page_stats` report what the page sees.
+- Examples `live_waveform`, `live_filter`, `live_before_after` and
+  `live_dashboard`. In `live_filter`, sliders tune a filter while the audio
+  plays, and the window shows the input and output. In `live_before_after`, one
+  toggle switches between a recording and its filtered version.
 - `Markers::legend_name` and `Regions::legend_name`.
 
 ### Changed
