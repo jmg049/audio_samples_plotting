@@ -81,10 +81,13 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - run: cargo test --features "$ALL_FEATURES"
       # The examples check the plots they draw; running them catches a broken one.
+      # The live_* examples open a window and run until it closes, so they are skipped.
       - name: examples
         run: |
           for example in examples/*.rs; do
-            cargo run --quiet --features educational --example "$(basename "$example" .rs)"
+            name="$(basename "$example" .rs)"
+            [[ "$name" == live_* ]] && continue
+            cargo run --quiet --features educational --example "$name"
           done
 
   doc:

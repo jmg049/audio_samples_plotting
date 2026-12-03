@@ -521,6 +521,15 @@ impl LivePlot {
     pub fn set_trace(&self, trace: usize, x: &[f64], y: &[f64]) -> AudioSampleResult<()> {
         same_length(x, y)?;
         let mut p = self.pending();
+        // A trace that is being extended keeps all its data in its ring.
+        if let Some(ring) = p.extends.get_mut(&trace) {
+            let mut fresh = AppendRing::new(2, ring.capacity());
+            for (&xi, &yi) in x.iter().zip(y) {
+                fresh.push(&[xi, yi]);
+            }
+            *ring = fresh;
+            return Ok(());
+        }
         if !p.sets.contains_key(&trace) {
             p.new_specs.push(replace_spec(trace, StreamKind::ReplaceXy));
         }
@@ -541,8 +550,8 @@ impl LivePlot {
         p.ys.entry(trace).or_default().set(y.iter().copied());
     }
 
-    /// Appends points to trace `trace`, keeping at most its last `max_points` points.
-    /// The trace's first update replaces the data it was drawn with.
+    /// Appends points to trace `trace`, keeping at most its last `max_points` points,
+    /// counting the points it had before.
     ///
     /// # Errors
     ///
@@ -564,7 +573,13 @@ impl LivePlot {
             .get(&trace)
             .is_none_or(|ring| ring.capacity() != max_points);
         if fresh {
-            p.extends.insert(trace, AppendRing::new(2, max_points));
+            // Start from the data the trace has, so appending keeps it.
+            let mut ring = AppendRing::new(2, max_points);
+            let (old_x, old_y) = trace_data(&p, trace);
+            for (xi, yi) in old_x.into_iter().zip(old_y) {
+                ring.push(&[xi, yi]);
+            }
+            p.extends.insert(trace, ring);
             p.new_specs.push(extend_spec(trace, max_points));
         }
         if let Some(ring) = p.extends.get_mut(&trace) {
@@ -710,6 +725,23 @@ fn same_length(x: &[f64], y: &[f64]) -> AudioSampleResult<()> {
         )
         .into())
     }
+}
+
+/// The `x` and `y` data trace `trace` has now: from `set_trace` if it was called, otherwise
+/// from the figure. Values that are not numbers read as NaN.
+fn trace_data(p: &Pending, trace: usize) -> (Vec<f64>, Vec<f64>) {
+    if let Some(latest) = p.sets.get(&trace) {
+        let data = latest.data();
+        let (x, y) = data.split_at(data.len() / 2);
+        return (x.to_vec(), y.to_vec());
+    }
+    let numbers = |key: &str| -> Vec<f64> {
+        p.figure["data"][trace][key]
+            .as_array()
+            .map(|a| a.iter().map(|v| v.as_f64().unwrap_or(f64::NAN)).collect())
+            .unwrap_or_default()
+    };
+    (numbers("x"), numbers("y"))
 }
 
 fn replace_spec(trace: usize, kind: StreamKind) -> StreamSpec {

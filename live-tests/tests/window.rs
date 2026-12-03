@@ -467,3 +467,61 @@ fn closing_from_rust_closes_the_channel() {
         .wait_for("htmlview.closed === true", WAIT)
         .expect("the page sees the channel close");
 }
+
+#[test]
+#[ignore = "needs Xvfb, WebKitWebDriver and a built html_view_app"]
+fn any_plot_updates_in_place() {
+    use audio_samples_plotting::{AudioPlotting, Markers, PlotUtils, Regions};
+    let audio = audio_samples::sine_wave::<f64>(
+        220.0,
+        Duration::from_secs(2),
+        std::num::NonZeroU32::new(8_000).expect("rate"),
+        0.5,
+    )
+    .expect("audio");
+    let mut plot = audio.plot_waveform().expect("plot");
+    // A second, empty trace to fill from Rust.
+    if let Some(data) = plot.figure_mut()["data"].as_array_mut() {
+        data.push(serde_json::json!({"type": "scatter", "x": [], "y": [], "name": "extra"}));
+    }
+    let (window, live) = open(LivePlot::builder().add_plot(&plot), 900, 500);
+    let reload_marker = "window.__marker = 1; return true";
+    window.eval(reload_marker).expect("eval");
+
+    live.set_trace(1, &[0.0, 1.0], &[0.1, 0.2]).expect("set");
+    live.extend_trace(1, &[1.5, 1.8], &[0.3, 0.4], 3)
+        .expect("extend");
+    live.set_markers(&Markers::onsets(vec![0.5, 1.0]));
+    live.set_regions(&Regions::new("Speech", vec![(0.2, 0.6)]).expect("regions"));
+    live.scroll(1.8, 1.0);
+    live.set_visible(0, false);
+    let check = "(p => p.data[1].x.length === 3 && p.data[1].x[2] === 1.8 \
+              && p.layout.shapes.length === 3 && p.data[0].visible === false \
+              && Math.abs(p.layout.xaxis.range[0] - 0.8) < 1e-9)(document.getElementById('plot'))";
+    if window.wait_for(check, Duration::from_secs(10)).is_err() {
+        let state = window
+            .eval(
+                "const p = document.getElementById('plot'); return { x1: p.data[1].x, \
+                 shapes: (p.layout.shapes || []).length, visible: p.data[0].visible, \
+                 range: p.layout.xaxis.range, live: window.__live }",
+            )
+            .expect("eval");
+        panic!("not every update applied: {state} {:?}", live.page_errors());
+    }
+    shot(&window, "live_any_plot");
+    // The page was updated, not reloaded.
+    assert_eq!(
+        window.eval("return window.__marker").expect("eval"),
+        serde_json::json!(1)
+    );
+    // A new figure replaces the old one in place.
+    live.set_figure(&audio.plot_waveform().expect("plot"));
+    window
+        .wait_for(
+            "document.getElementById('plot').data.length === 1 && window.__live.figures === 2",
+            WAIT,
+        )
+        .expect("the new figure is drawn");
+    assert!(live.page_errors().is_empty(), "{:?}", live.page_errors());
+    live.close();
+}
