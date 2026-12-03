@@ -28,7 +28,7 @@ pub(crate) fn page(title: &str) -> String {
 }
 
 const STYLE: &str = r#"
-html, body { margin: 0; height: 100%; background: #fff; color: #1f2328;
+html, body { margin: 0; height: 100%; overflow: hidden; background: #fff; color: #1f2328;
   font: 13px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif; }
 #app { display: flex; height: 100vh; }
 #plot { flex: 1 1 auto; min-width: 0; height: 100vh; }
@@ -160,7 +160,10 @@ const SCRIPT: &str = r#"
     let batch = new Map();
     let relayout = {};
     for (const item of items) {
-      if (item.m) {
+      if (item.m && item.m.op === "relayout" && drawn) {
+        // Layout changes such as overlay shapes go into the same redraw as the data.
+        for (const k of Object.keys(item.m.update || {})) relayout[k] = item.m.update[k];
+      } else if (item.m) {
         draw(batch, relayout);
         batch = new Map();
         relayout = {};
@@ -425,12 +428,15 @@ const SCRIPT: &str = r#"
       }
       controlsEl.append(box);
     }
-    if (drawn) Plotly.Plots.resize(plot);
   }
 
   function setControl(id, value) { if (setters[id]) setters[id](value); }
 
-  window.addEventListener("resize", () => { if (drawn) Plotly.Plots.resize(plot); });
+  // The plot follows its element's size: when the window resizes, and when the controls
+  // panel appears beside it.
+  new ResizeObserver(() => {
+    if (drawn) guard("resize", () => Plotly.Plots.resize(plot));
+  }).observe(plot);
   htmlview.send({ op: "hello" }).catch(() => {});
 })();
 "#;

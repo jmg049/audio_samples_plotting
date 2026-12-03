@@ -6,7 +6,8 @@
 //! window. Your program can then change it without reloading the page: replace or extend
 //! trace data, move markers and regions, scroll the time axis, or swap in a new figure.
 //! Live views ([`ScrollingWaveform`], [`ScrollingSpectrogram`], [`LiveSpectrum`],
-//! [`FeatureTracks`], [`LevelMeter`]) take audio as it arrives and draw it.
+//! [`FeatureTracks`], [`LevelMeter`], and the [`Dashboard`] that combines them) take
+//! audio as it arrives and draw it.
 //! [`Controls`] put sliders, toggles, menus and buttons beside the plot, and your program
 //! reads their values while it runs.
 //!
@@ -75,6 +76,7 @@
 //! with a harness.
 
 mod controls;
+mod dashboard;
 mod out;
 mod page;
 mod stream;
@@ -83,6 +85,7 @@ mod tap;
 mod views;
 
 pub use controls::{ControlEvent, ControlValue, Controls, FromControl, Slider};
+pub use dashboard::Dashboard;
 #[cfg(feature = "live-streaming")]
 pub use tap::{Tap, TapExt, TapTarget};
 pub use views::{FeatureTracks, LevelMeter, LiveSpectrum, ScrollingSpectrogram, ScrollingWaveform};
@@ -185,6 +188,8 @@ struct Pending {
     new_specs: Vec<StreamSpec>,
     specs: Vec<StreamSpec>,
     overlays: Overlays,
+    /// When overlay shapes were last sent; they go at most five times a second.
+    overlays_sent: Option<Instant>,
 }
 
 /// Page errors kept for [`LivePlot::page_errors`].
@@ -385,6 +390,7 @@ impl LivePlotBuilder {
                 new_specs: Vec::new(),
                 specs: Vec::new(),
                 overlays: Overlays::default(),
+                overlays_sent: None,
             }),
             counters: Counters::default(),
             stop: AtomicBool::new(false),
@@ -891,8 +897,12 @@ fn tick(shared: &Shared, hellos: &mut u32, frame: &mut Vec<f64>) -> Result<(), C
     }
     closed |= out.closed;
 
-    if p.overlays.dirty {
+    let overlays_due = p
+        .overlays_sent
+        .is_none_or(|at| at.elapsed() >= Duration::from_millis(200));
+    if p.overlays.dirty && overlays_due {
         p.overlays.dirty = false;
+        p.overlays_sent = Some(Instant::now());
         let shapes = p.overlays.all(&p.figure);
         shared
             .channel

@@ -97,7 +97,7 @@ html_view = ["dep:html_view"]
 educational = ["audio_samples/educational"]
 # Live plots: update a plot in an open window, scrolling views fed with audio as
 # it arrives, and controls whose values Rust reads while it runs.
-live = ["html_view", "dep:non-empty-slice", "audio_samples/statistics", "audio_samples/pitch-analysis", "audio_samples/vad"]
+live = ["html_view", "dep:non-empty-slice", "audio_samples/statistics", "audio_samples/pitch-analysis", "audio_samples/vad", "audio_samples/onset-detection"]
 # `live::Tap`: feeds live views from an `audio_samples_streaming` source as it is read.
 live-streaming = ["live", "dep:audio_samples_streaming"]
 # The live examples play through the default output device when one opens.
