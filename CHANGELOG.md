@@ -38,6 +38,20 @@ All notable changes to this project are documented here.
 - Examples for every plot type and overlay family, three recipes (inspect a
   recording, before and after an effect, a filter design view), and
   `scripts/gallery.sh`, which runs them all and builds a gallery page.
+- The `live` feature: `live::LivePlot` opens any plot, or several in one page, in a
+  window and updates it while the program runs. It can replace or extend trace data,
+  move markers and regions, scroll the time axis, and swap in a new figure. Live
+  views take audio as it arrives: `ScrollingWaveform`, `ScrollingSpectrogram`,
+  `LiveSpectrum`, `FeatureTracks` (RMS, peak and pitch) and `LevelMeter`.
+  `live::Controls` puts sliders, toggles, menus and buttons beside the plot. Rust
+  checks every value the page sends and can read the values at any time without
+  waiting.
+- The `live-streaming` feature: `live::TapExt::tap` feeds live views from an
+  `audio_samples_streaming` source as it is read. The `live-device` feature lets
+  the live examples play through the default output device.
+- Examples `live_waveform` and `live_filter`. In `live_filter`, sliders tune a
+  filter while the audio plays, and the window shows the input and output.
+- `Markers::legend_name` and `Regions::legend_name`.
 
 ### Changed
 
@@ -93,3 +107,5 @@ All notable changes to this project are documented here.
 - `PlotUtils::save` chooses the format without regard to letter case, the same
   way for every plot type: `plot.SVG` is written as SVG.
 - `matrix` plots and composite plots save as images with `static-plots`.
+- Stacked plots in a `CompositePlot` have plot areas of the same width. A colour
+  bar on one plot used to narrow only that plot, so linked time axes did not line up.

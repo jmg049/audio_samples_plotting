@@ -94,6 +94,8 @@ pub mod educational;
 mod figure;
 mod freq_axis;
 pub mod lissajous;
+#[cfg(feature = "live")]
+pub mod live;
 pub mod matrix;
 pub mod overlays;
 pub mod phase_spectrum;

@@ -1,0 +1,22 @@
+[package]
+name = "audio_samples_plotting_live_tests"
+version = "0.0.0"
+edition = "2024"
+publish = false
+description = "Window tests of the live plots, driven through html_view_harness."
+
+# Not part of any workspace: run from this folder.
+[workspace]
+
+[dev-dependencies]
+audio_samples_plotting = { path = "..", features = ["live-streaming"] }
+audio_samples = { version = "3.0.0", features = ["iir-filtering"] }
+audio_samples_streaming = "0.1.0"
+html_view = "0.2.2"
+html_view_harness = { git = "https://github.com/jmg049/HTMLView" }
+ndarray = "0.17"
+serde_json = "1"
+
+# The harness and the live plot must share one `html_view`.
+[patch.crates-io]
+html_view = { git = "https://github.com/jmg049/HTMLView" }
