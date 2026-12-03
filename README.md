@@ -64,6 +64,47 @@ Three recipes put these together:
   waveforms and spectra side by side.
 - `recipe_filter_design`: a filter's gain and phase, and the filter applied to noise.
 
+## Live plots
+
+With the `live` feature, a plot can change while your program runs. `LivePlot` opens
+any plot in a window and updates it in place: new data, markers, scrolling, or a whole
+new figure. Live views take audio as it arrives and draw it: a scrolling waveform and
+spectrogram, a spectrum, level and pitch tracks, a level meter, and a dashboard of
+all of these. Sliders, toggles, menus and buttons sit beside the plot, and your
+program reads their values while it runs.
+
+```rust
+use audio_samples_plotting::live::{Controls, LivePlot, ScrollingWaveform, Slider};
+use std::time::Duration;
+
+let rate = audio_samples::sample_rate!(16000);
+let waveform = ScrollingWaveform::new(rate, Duration::from_secs(3));
+let controls = Controls::new().slider("gain", Slider::new(0.0, 1.0).value(0.5));
+let live = LivePlot::builder()
+    .add_view(&waveform)
+    .controls(controls.clone())
+    .open()?;
+
+while live.is_open() {
+    let gain = controls.get::<f64>("gain").unwrap_or(0.5);
+    // ... make or read the next chunk of audio, then:
+    // waveform.push(&chunk)?;
+}
+```
+
+Feeding a view or reading a control never waits for the window, so both are safe on
+an audio thread. The window gets only what changed, as binary arrays. If it falls
+behind, it skips frames instead of building a backlog.
+
+| Example | What it shows | Features |
+|---|---|---|
+| `live_waveform` | A scrolling waveform, level and pitch tracks, and a level meter | `live` |
+| `live_filter` | A filter tuned with sliders while the audio plays: input and output waveforms and spectrograms, and the output spectrum | `live-streaming`, or `live-device` to hear it |
+| `live_before_after` | A recording before and after a filter, with an A/B switch | `live` |
+| `live_dashboard` | Waveform, spectrogram, level, pitch, sound regions and onsets, for a whole recording or live (`-- --live`) | `live` |
+
+Run one with `cargo run --example live_filter --features live-streaming`.
+
 ## Gallery
 
 Run one example with `cargo run --example waveform`. To see every plot, build the
@@ -74,8 +115,8 @@ scripts/gallery.sh
 # then open target/gallery/index.html
 ```
 
-It runs all the examples and writes one page per plot, with an index page that
-shows them all. The pages load Plotly.js from its CDN, so viewing them needs
+It runs all the examples except the live ones and writes one page per plot, with
+an index page that shows them all. The pages load Plotly.js from its CDN, so viewing them needs
 network access.
 
 ## Features
@@ -85,6 +126,9 @@ network access.
 | `html_view` | `PlotUtils::show` opens a plot in a native window through [`html_view`](https://docs.rs/html_view) |
 | `static-plots` | `save` also writes PNG, SVG, JPEG and WebP. Needs a browser and WebDriver at build time; see [PLOTTING.md](PLOTTING.md) |
 | `educational` | `educational::install_waveform_panels` adds before and after waveform panels to the explanation documents of `audio_samples::educational` |
+| `live` | `live::LivePlot`, the live views and the controls; see [Live plots](#live-plots) |
+| `live-streaming` | `live::TapExt::tap` feeds live views from an `audio_samples_streaming` source as it is read |
+| `live-device` | The live examples play through the default output device |
 
 ## Licence
 
