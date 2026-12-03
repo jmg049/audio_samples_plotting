@@ -2,11 +2,13 @@
 //!
 //! A stream is a named array that updates one trace. Two shapes exist:
 //!
-//! - Append streams keep a bounded ring of items in Rust. Each frame sends the items the
-//!   page has not seen, numbered, so the page can append them with `Plotly.extendTraces`.
-//!   When the page misses a frame (a newer one replaced it in the channel), it sees a gap in
-//!   the numbers and asks for the whole ring again. A slow page therefore drops frames and
-//!   catches up, and nothing queues.
+//! - Append streams keep a bounded ring of numbered items in Rust. The page tells Rust,
+//!   a few times a second, how far it has got (an ack). Each frame carries every item
+//!   since the last ack, so the page can append the ones it lacks with
+//!   `Plotly.extendTraces` and skip the ones it has. A frame that a newer one replaced in
+//!   the channel therefore loses nothing, and a slow page catches up from the newest
+//!   frame instead of queueing old ones. If the page's copy is too old to patch, Rust
+//!   sends the whole ring.
 //! - Replace streams hold only their newest data, such as a spectrum. Each frame replaces
 //!   the trace's data.
 //!
@@ -95,7 +97,11 @@ impl StreamSpec {
     }
 }
 
-/// A bounded ring of numbered items, and how many of them the page has been sent.
+/// Frames without new items after which unacked items are sent again, in case the
+/// frame that carried them was replaced.
+const RESEND_AFTER: u32 = 10;
+
+/// A bounded ring of numbered items, and what the page has of them.
 #[derive(Debug, Clone)]
 pub struct AppendRing {
     width: usize,
@@ -105,6 +111,12 @@ pub struct AppendRing {
     first: u64,
     /// Number of the first item not yet sent.
     sent: u64,
+    /// Number of the first item the page has not confirmed.
+    acked: u64,
+    /// End of the last full frame: the page is taken to have everything before it.
+    full_end: u64,
+    /// Frames since the last one sent.
+    idle: u32,
     /// The next frame must replace everything the page has.
     full: bool,
 }
@@ -120,6 +132,9 @@ impl AppendRing {
             data: VecDeque::with_capacity(width * capacity),
             first: 0,
             sent: 0,
+            acked: 0,
+            full_end: 0,
+            idle: 0,
             full: true,
         }
     }
@@ -160,27 +175,36 @@ impl AppendRing {
         self.full = true;
     }
 
-    /// Writes the next frame into `frame` and returns `true`, or returns `false` when the
-    /// page already has every item.
+    /// The page has every item before number `seq`. Numbers outside what was sent are
+    /// clamped: the page is not trusted.
+    pub fn ack(&mut self, seq: u64) {
+        self.acked = self.acked.max(seq.min(self.sent));
+    }
+
+    /// Writes the next frame into `frame` and returns `true`, or returns `false` when
+    /// there is nothing to send.
     pub fn frame(&mut self, frame: &mut Vec<f64>) -> bool {
         frame.clear();
         let end = self.end();
-        // Items the page has not seen were dropped from the ring: send it all again.
-        let full = self.full || self.sent < self.first;
-        if full {
+        let from = self.acked.max(self.full_end);
+        // The page lacks items that were dropped from the ring: send it all again.
+        if self.full || from < self.first {
             frame.push(self.first as f64);
             frame.push(1.0);
             frame.extend(self.data.iter());
-        } else if end > self.sent {
-            let skip = ((self.sent - self.first) as usize) * self.width;
-            frame.push(self.sent as f64);
+            self.full_end = end;
+            self.full = false;
+        } else if end > self.sent || (from < end && self.idle >= RESEND_AFTER) {
+            let skip = ((from - self.first) as usize) * self.width;
+            frame.push(from as f64);
             frame.push(0.0);
             frame.extend(self.data.iter().skip(skip));
         } else {
+            self.idle += 1;
             return false;
         }
         self.sent = end;
-        self.full = false;
+        self.idle = 0;
         true
     }
 }
@@ -239,6 +263,59 @@ mod tests {
     }
 
     #[test]
+    fn frames_carry_everything_since_the_last_ack() {
+        let mut ring = AppendRing::new(1, 16);
+        let mut frame = Vec::new();
+        ring.push(&[0.0]);
+        ring.frame(&mut frame); // full: item 0
+        ring.push(&[1.0]);
+        ring.frame(&mut frame); // items 1..
+        ring.push(&[2.0]);
+        // The frame with item 1 was replaced in the channel; the next one still has it.
+        assert!(ring.frame(&mut frame));
+        assert_eq!(items(&frame), (1, false, &[1.0, 2.0][..]));
+        ring.ack(3);
+        ring.push(&[3.0]);
+        assert!(ring.frame(&mut frame));
+        assert_eq!(items(&frame), (3, false, &[3.0][..]));
+    }
+
+    #[test]
+    fn acks_past_what_was_sent_are_clamped() {
+        let mut ring = AppendRing::new(1, 16);
+        let mut frame = Vec::new();
+        ring.push(&[0.0]);
+        ring.frame(&mut frame);
+        ring.ack(1_000);
+        ring.push(&[1.0]);
+        ring.push(&[2.0]);
+        assert!(ring.frame(&mut frame));
+        assert_eq!(items(&frame), (1, false, &[1.0, 2.0][..]));
+    }
+
+    #[test]
+    fn unacked_items_are_sent_again_when_idle() {
+        let mut ring = AppendRing::new(1, 16);
+        let mut frame = Vec::new();
+        ring.push(&[0.0]);
+        ring.frame(&mut frame);
+        ring.push(&[1.0]);
+        ring.frame(&mut frame);
+        for _ in 0..RESEND_AFTER {
+            assert!(!ring.frame(&mut frame));
+        }
+        assert!(ring.frame(&mut frame));
+        assert_eq!(items(&frame), (1, false, &[1.0][..]));
+        ring.ack(2);
+        for _ in 0..=RESEND_AFTER {
+            assert!(
+                !ring.frame(&mut frame),
+                "everything acked: nothing to resend"
+            );
+        }
+    }
+
+    #[test]
     fn ring_keeps_only_its_capacity() {
         let mut ring = AppendRing::new(1, 3);
         for i in 0..10 {
@@ -257,7 +334,7 @@ mod tests {
         let mut frame = Vec::new();
         ring.push(&[0.0]);
         assert!(ring.frame(&mut frame));
-        // Three more items overflow the ring before the next frame: item 1 is gone.
+        // Three more items overflow the ring before the page acks item 1: it is gone.
         for i in 1..4 {
             ring.push(&[f64::from(i)]);
         }
