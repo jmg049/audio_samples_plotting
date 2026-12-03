@@ -15,9 +15,14 @@
 //! assert!(html.contains("waveform-panel before"));
 //! ```
 
+use std::sync::atomic::{AtomicUsize, Ordering};
+
 use audio_samples::AudioSamples;
 
-use crate::{AudioPlotting, WaveformPlotParams};
+use crate::AudioPlotting;
+
+/// Numbers the panels so each gets its own element id.
+static NEXT_PANEL: AtomicUsize = AtomicUsize::new(0);
 
 /// Sets [`render_waveform_panel`] as the waveform renderer of
 /// [`audio_samples::educational`], for the whole process.
@@ -28,14 +33,14 @@ pub fn install_waveform_panels() {
 }
 
 /// Draws `audio` as a waveform plot with default settings and returns it as an
-/// inline HTML `<div>`, or `None` if the plot cannot be drawn.
+/// HTML fragment (a `<div>` and a `<script>`), or `None` if the plot cannot be
+/// drawn. The page around it must load Plotly.js.
 ///
 /// It has the signature of [`audio_samples::educational::WaveformRenderer`].
 pub fn render_waveform_panel(audio: &AudioSamples<'_, f64>) -> Option<String> {
-    // `None` as the div id lets Plotly pick a unique id, so each panel of a
-    // document gets its own element.
-    audio
-        .plot_waveform(&WaveformPlotParams::default())
-        .ok()
-        .map(|plot| plot.inline_html(None))
+    let id = format!(
+        "waveform-panel-{}",
+        NEXT_PANEL.fetch_add(1, Ordering::Relaxed)
+    );
+    audio.plot_waveform().ok().map(|plot| plot.panel_html(&id))
 }

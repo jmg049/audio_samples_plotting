@@ -77,8 +77,6 @@ incompatible_msrv = "warn"
 audio_samples = { version = "3.0.0", features = ["channels", "transforms", "editing"] }
 spectrograms = "2.2.1"
 ndarray = "0.17"
-plotly = "0.14.1"
-base64 = "0.22"
 serde_json = "1.0.150"
 plotly_static = { version = "0.1.0", features = [
     "chromedriver",
@@ -105,4 +103,7 @@ audio_samples = { version = "3.0.0", features = [
     "envelopes",
     "onset-detection",
     "beat-tracking",
+    "processing",
+    "pitch-analysis",
+    "vad",
 ] }

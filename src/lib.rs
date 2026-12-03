@@ -1,188 +1,142 @@
-//! Interactive plots of audio and analysis results, rendered with [`plotly`] as
-//! self-contained HTML.
+//! Interactive plots of [`audio_samples`] audio, drawn with
+//! [Plotly](https://plotly.com/javascript/) as self-contained HTML pages.
 //!
-//! [`AudioPlotting`] draws waveforms, spectrograms (linear, log-frequency, mel, gammatone),
-//! magnitude and phase spectra and Lissajous (stereo X-Y) plots of an
-//! [`AudioSamples`]. [`matrix`] draws any feature matrix with labelled axes, and
-//! [`CompositePlot`] arranges several plots in one document. Every plot type
-//! implements [`PlotUtils`]: `html()` returns the document, `save()` writes it
-//! (PNG and SVG need the `static-plots` feature), and with the `html_view` feature
-//! `show()` opens it in a browser.
+//! # Quick start
+//!
+//! Import [`AudioPlotting`] to add the plot methods to
+//! [`AudioSamples`](audio_samples::AudioSamples), and [`PlotUtils`] for the output
+//! methods. Each plot method has a default form and a `_with` form that takes
+//! parameters:
 //!
 //! ```rust
-//! use audio_samples_plotting::PlotUtils;
-//! use audio_samples_plotting::waveform::WaveformPlotParams;
-//! use audio_samples_plotting::AudioPlotting;
 //! use audio_samples::{sample_rate, sine_wave};
+//! use audio_samples_plotting::{AudioPlotting, PlotUtils, WaveformPlotParams};
 //! use std::time::Duration;
 //!
 //! let audio = sine_wave::<f64>(440.0, Duration::from_millis(100), sample_rate!(44100), 0.8);
-//! let plot = audio.plot_waveform(&WaveformPlotParams::default()).unwrap();
-//! let html = plot.html().unwrap();
-//! assert!(html.contains("<html"));
+//!
+//! let plot = audio.plot_waveform()?;
+//! let page: String = plot.html();
+//! assert!(page.contains("Plotly.newPlot"));
+//!
+//! let params = WaveformPlotParams::new().title("A4").color("darkred");
+//! let plot = audio.plot_waveform_with(&params)?;
+//! // plot.save("a4.html")?;   // or .png with the `static-plots` feature
+//! // plot.show()?;            // a native window, with the `html_view` feature
+//! # Ok::<(), audio_samples::AudioSampleError>(())
 //! ```
 //!
-//! Plots take overlays by method chaining: envelopes, onset and beat markers,
-//! lines and shaded regions on waveforms ([`dsp_overlays`] computes the feature
-//! tracks), and contours such as a pitch track on spectrograms.
+//! # Plot types
 //!
-//! [`AudioSamples`]: audio_samples::AudioSamples
+//! | Plot | Method | Parameters | Example |
+//! |---|---|---|---|
+//! | Waveform | [`plot_waveform`](AudioPlotting::plot_waveform) | [`WaveformPlotParams`] | `waveform` |
+//! | Spectrogram (linear, log, mel, gammatone) | [`plot_spectrogram`](AudioPlotting::plot_spectrogram) | [`SpectrogramPlotParams`] | `spectrogram` |
+//! | Magnitude spectrum | [`plot_magnitude_spectrum`](AudioPlotting::plot_magnitude_spectrum) | [`MagnitudeSpectrumParams`] | `spectrum` |
+//! | Phase spectrum | [`plot_phase_spectrum`](AudioPlotting::plot_phase_spectrum) | [`PhaseSpectrumParams`] | `phase_spectrum` |
+//! | Lissajous (stereo X-Y) | [`plot_lissajous`](AudioPlotting::plot_lissajous) | [`LissajousParams`] | `lissajous` |
+//! | Any feature matrix | [`matrix::plot_matrix`] | [`matrix::MatrixPlotParams`] | `matrix` |
+//! | Several plots in one page | [`CompositePlot`] | [`CompositeLayout`] | `composite` |
+//!
+//! The examples are in the `examples/` folder: `cargo run --example waveform`.
+//!
+//! # Overlays
+//!
+//! Waveforms and spectrograms share a time axis in seconds, and [`TimeOverlays`]
+//! draws on either one. Core computes the features; this crate draws them.
+//!
+//! | Overlay | How | Core source of the data |
+//! |---|---|---|
+//! | RMS, peak, energy, zero-crossing rate | [`Track::rms`], [`Track::peak`], [`Track::energy`], [`Track::zero_crossing_rate`] | per-window statistics |
+//! | Spectral centroid and rolloff | [`Track::spectral_centroid`], [`Track::spectral_rolloff`] | per-window statistics |
+//! | Pitch track | [`Track::pitch`] | `track_pitch`, `pyin`, `yin` |
+//! | Any envelope or feature | [`Track::new`], [`Track::from_samples`] | `amplitude_envelope`, `analytic_envelope`, ... |
+//! | Onsets and beats | [`Markers::onsets`], [`Markers::beats`] | `detect_onsets`, `detect_beats` |
+//! | Speech (VAD) regions | [`Regions::from_sample_ranges`] | `speech_regions` |
+//! | Single lines and spans | [`add_vline`](TimeOverlays::add_vline), [`add_hline`](TimeOverlays::add_hline), [`add_region`](TimeOverlays::add_region) | |
+//!
+//! ```rust
+//! use audio_samples::{nzu, sample_rate, sine_wave};
+//! use audio_samples_plotting::{AudioPlotting, Markers, PlotUtils, TimeOverlays, Track};
+//! use std::time::Duration;
+//!
+//! let audio = sine_wave::<f64>(440.0, Duration::from_millis(500), sample_rate!(16000), 0.5);
+//! let plot = audio
+//!     .plot_waveform()?
+//!     .add_track(Track::rms(&audio, nzu!(1024), nzu!(256)))
+//!     .add_markers(Markers::onsets(vec![0.1, 0.3]));
+//!
+//! let spectrogram = audio
+//!     .plot_spectrogram()?
+//!     .add_track(Track::spectral_centroid(&audio, nzu!(1024), nzu!(256)));
+//! # assert_eq!(plot.figure()["data"].as_array().unwrap().len(), 2);
+//! # assert_eq!(spectrogram.figure()["data"].as_array().unwrap().len(), 2);
+//! # Ok::<(), audio_samples::AudioSampleError>(())
+//! ```
+//!
+//! # The figure
+//!
+//! Every plot is a Plotly figure, a JSON object that [`PlotUtils::figure`] returns
+//! and [`PlotUtils::figure_mut`] lets you change. Anything in the
+//! [Plotly reference](https://plotly.com/javascript/reference/) can be set there.
+//!
+//! # Features
+//!
+//! - `html_view`: [`PlotUtils::show`] opens a plot in a native window.
+//! - `static-plots`: [`PlotUtils::save`] also writes PNG, SVG, JPEG and WebP. Its
+//!   build script needs a browser and a WebDriver; see `PLOTTING.md`.
+//! - `educational`: [`educational::install_waveform_panels`] adds waveform panels
+//!   to the explanation documents of `audio_samples::educational`.
 pub mod composite;
 pub mod dsp_overlays;
 #[cfg(feature = "educational")]
 pub mod educational;
+mod figure;
+mod freq_axis;
 pub mod lissajous;
-
 pub mod matrix;
+pub mod overlays;
 pub mod phase_spectrum;
 pub mod spectrograms;
 pub mod spectrum;
 pub mod waveform;
 
-pub use composite::{CompositeLayout, CompositePlot, PlotComponent};
-pub use lissajous::{LissajousParams, LissajousPlot, create_lissajous_plot};
-pub use phase_spectrum::{PhaseSpectrumParams, PhaseSpectrumPlot, create_phase_spectrum_plot};
-pub use spectrograms::{
-    SpectrogramPlot, SpectrogramPlotParams, SpectrogramType, create_spectrogram_plot,
-};
-pub use spectrum::{
-    MagnitudeSpectrumParams, MagnitudeSpectrumPlot, create_magnitude_spectrum_plot,
-};
-pub use waveform::{WaveformPlot, WaveformPlotParams, create_waveform_plot};
+pub use composite::{CompositeLayout, CompositePlot};
+pub use figure::PlotUtils;
+pub use lissajous::{LissajousParams, LissajousPlot};
+pub use overlays::{Markers, Regions, TimeOverlays, Track};
+pub use phase_spectrum::{PhaseSpectrumParams, PhaseSpectrumPlot};
+pub use spectrograms::{SpectrogramPlot, SpectrogramPlotParams, SpectrogramType};
+pub use spectrum::{MagnitudeSpectrumParams, MagnitudeSpectrumPlot, SpectrumScaling};
+pub use waveform::{WaveformPlot, WaveformPlotParams};
 
 use core::num::NonZeroUsize;
-use std::path::Path;
 
 use audio_samples::operations::traits::AudioTransforms;
 use audio_samples::{AudioSampleResult, AudioSamples, StandardSample};
-pub(crate) const DECIMATE_THRESHOLD: NonZeroUsize = audio_samples::nzu!(25000); // If more than this many samples, apply decimation for plotting
 
-/// Common operations for plot output and rendering.
-///
-/// # Purpose
-///
-/// Abstracts the output pipeline for all plot types: generating interactive HTML,
-/// saving to disk, and (when `html_view` is enabled) opening in a browser window.
-///
-/// # Intended Usage
-///
-/// This trait is implemented by `WaveformPlot`, `SpectrogramPlot`, and
-/// `MagnitudeSpectrumPlot`. Users call these methods after creating a plot to
-/// render or persist it.
-///
-/// # Invariants
-///
-/// The `html()` method always succeeds for valid plots; file I/O failures in
-/// `save()` are reported as [`AudioSampleError`].
-///
-/// [`AudioSampleError`]: audio_samples::AudioSampleError
-pub trait PlotUtils {
-    /// Generates an interactive HTML string from the plot.
-    ///
-    /// # Returns
-    ///
-    /// A `String` containing a complete, self-contained HTML document with
-    /// embedded Plotly.js and plot data.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`AudioSampleError`] if the internal Plotly rendering fails
-    /// (rare; indicates a malformed plot structure).
-    ///
-    /// [`AudioSampleError`]: audio_samples::AudioSampleError
-    fn html(&self) -> AudioSampleResult<String>;
+/// Waveforms with more samples than this are drawn from the minimum and maximum
+/// of short bins (see `decimate_waveform`), which keeps the page small.
+pub(crate) const DECIMATE_THRESHOLD: NonZeroUsize = audio_samples::nzu!(25000);
 
-    /// Opens the plot in a browser window using [`html_view`].
-    ///
-    /// Only available when `feature = "html_view"` is enabled.
-    ///
-    /// # Returns
-    ///
-    /// `Ok(())` if the browser was launched successfully.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`AudioSampleError`] if the browser cannot be opened or if
-    /// the HTML generation fails.
-    ///
-    /// [`html_view`]: https://docs.rs/html_view
-    /// [`AudioSampleError`]: audio_samples::AudioSampleError
-    #[cfg(feature = "html_view")]
-    fn show(&self) -> AudioSampleResult<()>;
+/// Colours given to the traces of a plot in turn (Plotly's default sequence).
+pub(crate) const PALETTE: [&str; 10] = [
+    "#1f77b4", "#ff7f0e", "#2ca02c", "#d62728", "#9467bd", "#8c564b", "#e377c2", "#7f7f7f",
+    "#bcbd22", "#17becf",
+];
 
-    /// Saves the plot to a file.
-    ///
-    /// The file extension determines the output format:
-    /// - `.html` - interactive HTML (always available).
-    /// - `.png`, `.svg`, `.jpeg`, `.jpg`, `.webp` - static images
-    ///   (requires `feature = "static-plots"`).
-    ///
-    /// # Arguments
-    ///
-    /// - `path` - Output file path. The extension is inspected to determine
-    ///   the format.
-    ///
-    /// # Returns
-    ///
-    /// `Ok(())` if the file was written successfully.
-    ///
-    /// # Errors
-    ///
-    /// - [audio_samples::AudioSampleError::Feature] if the extension requires `static-plots`
-    ///   but the feature is not enabled.
-    /// - [audio_samples::AudioSampleError::Parameter] if the extension is unsupported.
-    /// - [`AudioSampleError`] (unsupported variant) if file I/O fails.
-    ///
-    /// [audio_samples::AudioSampleError::Feature]: audio_samples::AudioSampleError::Feature
-    /// [audio_samples::AudioSampleError::Parameter]: audio_samples::AudioSampleError::Parameter
-    /// [`AudioSampleError`]: audio_samples::AudioSampleError
-    fn save<P: AsRef<Path>>(&self, path: P) -> AudioSampleResult<()>;
-}
-
-/// The static image format for a file extension that `PlotUtils::save` accepts
-/// (`png`, `svg`, `jpeg`, `jpg` or `webp`), in any letter case.
-#[cfg(feature = "static-plots")]
-fn image_format(extension: &str) -> plotly_static::ImageFormat {
-    use plotly_static::ImageFormat;
-    match extension.to_lowercase().as_str() {
-        "svg" => ImageFormat::SVG,
-        "jpeg" | "jpg" => ImageFormat::JPEG,
-        "webp" => ImageFormat::WEBP,
-        // Only "png" is left among the extensions `save` accepts.
-        _ => ImageFormat::PNG,
-    }
-}
-
-/// Applies min-max decimation to waveform data for visual clarity.
+/// Reduces a long waveform to the minimum and maximum of each of
+/// `target_points / 2` equal bins, in time order.
 ///
-/// When plotting dense waveforms, displaying every sample can result in visual
-/// artifacts where high-frequency oscillations appear as solid blocks. This function
-/// downsamples by dividing the input into bins and emitting the minimum and maximum
-/// sample from each bin in time order, preserving the visual envelope without
-/// storing every point.
-///
-/// This is the standard technique used by professional audio software (Audacity,
-/// Pro Tools, etc.) for waveform visualisation.
-///
-/// # Arguments
-///
-/// - `time_data` - Time values in seconds.
-/// - `amplitude_data` - Corresponding amplitude values.
-/// - `target_points` - Target number of output points. The actual output may contain
-///   up to `2 × target_points` values (two per bin: min + max).
-///
-/// # Returns
-///
-/// A `(decimated_time, decimated_amplitude)` tuple. If `time_data.len() ≤ target_points`,
-/// the input is returned unchanged.
-fn decimate_waveform(
+/// Drawing every sample of a long signal gives a solid block and a large page.
+/// The minimum and maximum of each bin keep the outline the eye sees. Input of
+/// `target_points` samples or fewer is returned unchanged.
+pub(crate) fn decimate_waveform(
     time_data: &[f64],
     amplitude_data: &[f64],
     target_points: usize,
 ) -> (Vec<f64>, Vec<f64>) {
     let n_samples = time_data.len();
-
-    // If we already have fewer samples than target, return as-is
     if n_samples <= target_points {
         return (time_data.to_vec(), amplitude_data.to_vec());
     }
@@ -190,199 +144,58 @@ fn decimate_waveform(
     // Two points per bin (min and max). Bin edges are spread evenly over the
     // input, so every bin covers `n_samples / n_bins` samples, give or take one.
     let n_bins = (target_points / 2).max(1);
-
     let mut decimated_time = Vec::with_capacity(n_bins * 2);
     let mut decimated_amplitude = Vec::with_capacity(n_bins * 2);
 
     for bin_idx in 0..n_bins {
         let start_idx = bin_idx * n_samples / n_bins;
         let end_idx = (bin_idx + 1) * n_samples / n_bins;
-
         if start_idx >= end_idx {
             continue;
         }
 
-        // Find min and max in this bin
         let mut min_idx = start_idx;
         let mut max_idx = start_idx;
-        let mut min_val = amplitude_data[start_idx];
-        let mut max_val = amplitude_data[start_idx];
-
-        for (i, &val) in amplitude_data
-            .iter()
-            .enumerate()
-            .take(end_idx)
-            .skip(start_idx)
-        {
-            if val < min_val {
-                min_val = val;
+        for i in start_idx..end_idx {
+            if amplitude_data[i] < amplitude_data[min_idx] {
                 min_idx = i;
             }
-            if val > max_val {
-                max_val = val;
+            if amplitude_data[i] > amplitude_data[max_idx] {
                 max_idx = i;
             }
         }
 
-        // Add min and max in time order (important for proper line rendering)
-        if min_idx < max_idx {
-            decimated_time.push(time_data[min_idx]);
-            decimated_amplitude.push(min_val);
-            decimated_time.push(time_data[max_idx]);
-            decimated_amplitude.push(max_val);
+        // Time order keeps the line from doubling back.
+        let (first, second) = if min_idx < max_idx {
+            (min_idx, max_idx)
         } else {
-            decimated_time.push(time_data[max_idx]);
-            decimated_amplitude.push(max_val);
-            decimated_time.push(time_data[min_idx]);
-            decimated_amplitude.push(min_val);
-        }
+            (max_idx, min_idx)
+        };
+        decimated_time.extend([time_data[first], time_data[second]]);
+        decimated_amplitude.extend([amplitude_data[first], amplitude_data[second]]);
     }
 
     (decimated_time, decimated_amplitude)
 }
 
-/// Configures an axis for time display with seconds formatting.
-///
-/// Applies a tick format of `.2f` (two decimal places) and appends `" (s)"` to
-/// the title unless the title already contains parentheses.
-///
-/// # Arguments
-///
-/// - `axis` - The Plotly axis to configure.
-/// - `title` - Optional title string. If `None`, defaults to `"Time (s)"`.
-///   If provided without parentheses, `" (s)"` is auto-appended.
-///
-/// # Returns
-///
-/// The configured `Axis` with time formatting applied.
-pub(crate) fn configure_time_axis(
-    mut axis: plotly::layout::Axis,
-    title: Option<String>,
-) -> plotly::layout::Axis {
-    let title_text = title.map_or_else(
-        || "Time (s)".to_string(),
-        |t| {
-            if t.contains('(') {
-                t
-            } else {
-                format!("{t} (s)")
-            }
-        },
-    );
-
-    axis = axis.title(title_text);
-
-    // Use 2 decimal places for seconds
-    axis = axis.tick_format(".2f");
-
-    axis
-}
-
-/// Configures an axis for frequency display in Hz or kHz.
-///
-/// # Arguments
-///
-/// - `axis` - The Plotly axis to configure.
-/// - `title` - Optional title string. If `None`, defaults to `"Frequency (Hz)"` or
-///   `"Frequency (kHz)"`. If provided without parentheses, the unit is appended.
-/// - `use_khz` - Whether the plotted values are in kHz.
-/// - `max_freq_hz` - The top of the visible range in Hz, which sets the tick decimals.
-///
-/// # Returns
-///
-/// The configured `Axis` with frequency formatting applied.
-///
-/// # Note
-///
-/// The caller scales the trace data; this function only adjusts axis display settings.
-pub(crate) fn configure_frequency_axis(
-    mut axis: plotly::layout::Axis,
-    title: Option<String>,
-    use_khz: bool,
-    max_freq_hz: f64,
-) -> plotly::layout::Axis {
-    // `use_khz` is the unit of the plotted values, which the caller chose from
-    // the whole frequency axis; the visible range can be narrower.
-    let title_text = title.map_or_else(
-        || {
-            if use_khz {
-                "Frequency (kHz)".to_string()
-            } else {
-                "Frequency (Hz)".to_string()
-            }
-        },
-        |t| {
-            if t.contains('(') {
-                t
-            } else if use_khz {
-                format!("{t} (kHz)")
-            } else {
-                format!("{t} (Hz)")
-            }
-        },
-    );
-    axis = axis.title(title_text);
-
-    // Enough decimals that ticks stay distinct when zoomed in on low frequencies.
-    axis = if !use_khz {
-        axis.tick_format(".0f")
-    } else if max_freq_hz < 2000.0 {
-        axis.tick_format(".2f")
-    } else {
-        axis.tick_format(".1f")
-    };
-
-    axis
-}
-
-/// Font size configuration for plot elements.
-///
-/// # Purpose
-///
-/// Encapsulates all font sizes used in a plot - title, axis labels, tick labels,
-/// legend text, super-title (for multi-panel plots), and miscellaneous annotations.
-/// Provides a single structure for consistent typography across plots.
-///
-/// # Intended Usage
-///
-/// Pass a `FontSizes` instance to [`PlotParams`] to override the default sizes.
-/// Use [`Default::default()`] for sensible sizes (title: 16, axis labels: 12, etc.).
-///
-/// # Invariants
-///
-/// All fields are `NonZeroUsize` - font sizes must be positive integers.
-#[derive(Debug, Clone, Copy)]
+/// Font sizes in points.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct FontSizes {
-    /// Title font size in points.
+    /// Plot title. Default 16.
     pub title: NonZeroUsize,
-    /// Axis label font size in points.
+    /// Axis titles. Default 12.
     pub axis_labels: NonZeroUsize,
-    /// Tick label font size in points.
+    /// Tick labels. Default 10.
     pub ticks: NonZeroUsize,
-    /// Legend text font size in points.
+    /// Legend text. Default 12.
     pub legend: NonZeroUsize,
-    /// Super-title font size in points (used for multi-panel plots).
-    pub super_title: NonZeroUsize,
-    /// Miscellaneous text (annotations, etc.) font size in points.
+    /// Overlay labels, such as the text by a marker line. Default 10.
     pub misc: NonZeroUsize,
 }
 
 impl FontSizes {
-    /// Constructs a `FontSizes` with explicit values for all fields.
-    ///
-    /// # Arguments
-    ///
-    /// - `title` - Title font size in points.
-    /// - `axis_labels` - Axis label font size in points.
-    /// - `ticks` - Tick label font size in points.
-    /// - `legend` - Legend text font size in points.
-    /// - `super_title` - Super-title font size in points.
-    /// - `misc` - Miscellaneous text font size in points.
-    ///
-    /// # Returns
-    ///
-    /// A new `FontSizes` instance.
+    /// Font sizes with every value given.
     #[inline]
     #[must_use]
     pub const fn new(
@@ -390,7 +203,6 @@ impl FontSizes {
         axis_labels: NonZeroUsize,
         ticks: NonZeroUsize,
         legend: NonZeroUsize,
-        super_title: NonZeroUsize,
         misc: NonZeroUsize,
     ) -> Self {
         Self {
@@ -398,7 +210,6 @@ impl FontSizes {
             axis_labels,
             ticks,
             legend,
-            super_title,
             misc,
         }
     }
@@ -412,159 +223,188 @@ impl Default for FontSizes {
             axis_labels: audio_samples::nzu!(12),
             ticks: audio_samples::nzu!(10),
             legend: audio_samples::nzu!(12),
-            super_title: audio_samples::nzu!(18),
             misc: audio_samples::nzu!(10),
         }
     }
 }
 
-/// Common parameters for plotting operations.
+/// Styling shared by every plot type: title, axis labels, fonts, legend and grid.
 ///
-/// # Purpose
-///
-/// Aggregates visual styling options shared by all plot types: titles, axis labels,
-/// font sizes, legend display, and grid visibility. Plot-specific parameters
-/// (e.g. waveform color, spectrogram colormap) are defined in the respective
-/// `*PlotParams` structs.
-///
-/// # Intended Usage
-///
-/// Embedded as a field in [`WaveformPlotParams`], [`SpectrogramPlotParams`], and
-/// [`MagnitudeSpectrumParams`]. Set fields directly or use the builder pattern
-/// on the containing struct.
-///
-/// # Invariants
-///
-/// All `Option<String>` fields default to `None`; the plot renderer supplies
-/// sensible defaults (e.g. `"Time (s)"` for waveform x-axis) when fields are unset.
-///
-/// [`WaveformPlotParams`]: waveform::WaveformPlotParams
-/// [`SpectrogramPlotParams`]: spectrograms::SpectrogramPlotParams
-/// [`MagnitudeSpectrumParams`]: spectrum::MagnitudeSpectrumParams
-#[derive(Debug, Clone, Default)]
+/// Each parameter type holds one in its `plot_params` field and has setters for
+/// these values (`title`, `x_label`, `y_label`, `font_sizes`, `show_legend`,
+/// `legend_title`, `grid`), so they are rarely built directly.
+#[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct PlotParams {
-    /// Main plot title.
+    /// Plot title. Default: none.
     pub title: Option<String>,
-    /// X-axis label.
+    /// Horizontal axis title. Default: chosen by the plot type, such as "Time (s)".
     pub x_label: Option<String>,
-    /// Y-axis label.
+    /// Vertical axis title. Default: chosen by the plot type, such as "Amplitude".
     pub y_label: Option<String>,
-    /// Font size overrides. If `None`, defaults are used.
+    /// Font sizes. Default: [`FontSizes::default`].
     pub font_sizes: Option<FontSizes>,
-    /// Whether to show the legend.
-    pub show_legend: bool,
-    /// Legend title text.
+    /// Whether to show the legend. Default `None`: Plotly shows it when the
+    /// plot has more than one named trace, such as a waveform with an overlay.
+    pub show_legend: Option<bool>,
+    /// Legend title. Default: none.
     pub legend_title: Option<String>,
-    /// Super-title for multi-panel plots.
-    pub super_title: Option<String>,
-    /// Whether to show grid lines.
+    /// Whether to draw grid lines. Default `true`.
     pub grid: bool,
 }
 
-impl PlotParams {
-    /// Constructs a `PlotParams` with explicit values for all fields.
-    ///
-    /// # Arguments
-    ///
-    /// - `title` - Main plot title.
-    /// - `x_label` - X-axis label.
-    /// - `y_label` - Y-axis label.
-    /// - `font_sizes` - Font size configuration. If `None`, defaults are used.
-    /// - `show_legend` - Whether to display the legend.
-    /// - `legend_title` - Legend title text.
-    /// - `super_title` - Super-title for multi-panel plots.
-    /// - `grid` - Whether to show grid lines.
-    ///
-    /// # Returns
-    ///
-    /// A new `PlotParams` instance.
+impl Default for PlotParams {
     #[inline]
-    #[must_use]
-    pub const fn new(
-        title: Option<String>,
-        x_label: Option<String>,
-        y_label: Option<String>,
-        font_sizes: Option<FontSizes>,
-        show_legend: bool,
-        legend_title: Option<String>,
-        super_title: Option<String>,
-        grid: bool,
-    ) -> Self {
+    fn default() -> Self {
         Self {
-            title,
-            x_label,
-            y_label,
-            font_sizes,
-            show_legend,
-            legend_title,
-            super_title,
-            grid,
+            title: None,
+            x_label: None,
+            y_label: None,
+            font_sizes: None,
+            show_legend: None,
+            legend_title: None,
+            grid: true,
         }
     }
 }
 
-/// Plot type discriminator with associated parameters.
-///
-/// # Purpose
-///
-/// Tagged union for composite plotting scenarios where multiple plot types
-/// may be combined. Currently supports waveform and spectrogram types.
-///
-/// # Intended Usage
-///
-/// Used by composite plot builders that need to distinguish and configure
-/// multiple plot types in a single layout.
-///
-/// # Invariants
-///
-/// Marked `#[non_exhaustive]` - new plot types may be added in future versions.
-#[derive(Debug, Clone)]
+/// Adds the [`PlotParams`] setters to a parameter type with a `plot_params` field.
+macro_rules! plot_params_setters {
+    ($ty:ty) => {
+        impl $ty {
+            /// Sets the plot title.
+            #[inline]
+            #[must_use]
+            pub fn title(mut self, title: impl Into<String>) -> Self {
+                self.plot_params.title = Some(title.into());
+                self
+            }
+
+            /// Sets the horizontal axis title, replacing the default.
+            #[inline]
+            #[must_use]
+            pub fn x_label(mut self, label: impl Into<String>) -> Self {
+                self.plot_params.x_label = Some(label.into());
+                self
+            }
+
+            /// Sets the vertical axis title, replacing the default.
+            #[inline]
+            #[must_use]
+            pub fn y_label(mut self, label: impl Into<String>) -> Self {
+                self.plot_params.y_label = Some(label.into());
+                self
+            }
+
+            /// Sets the font sizes.
+            #[inline]
+            #[must_use]
+            pub const fn font_sizes(mut self, sizes: $crate::FontSizes) -> Self {
+                self.plot_params.font_sizes = Some(sizes);
+                self
+            }
+
+            /// Shows or hides the legend. Without this call Plotly shows it
+            /// when there is more than one named trace.
+            #[inline]
+            #[must_use]
+            pub const fn show_legend(mut self, show: bool) -> Self {
+                self.plot_params.show_legend = Some(show);
+                self
+            }
+
+            /// Sets the legend title.
+            #[inline]
+            #[must_use]
+            pub fn legend_title(mut self, title: impl Into<String>) -> Self {
+                self.plot_params.legend_title = Some(title.into());
+                self
+            }
+
+            /// Shows or hides grid lines. Default: shown.
+            #[inline]
+            #[must_use]
+            pub const fn grid(mut self, show: bool) -> Self {
+                self.plot_params.grid = show;
+                self
+            }
+
+            /// Replaces all shared styling at once.
+            #[inline]
+            #[must_use]
+            pub fn plot_params(mut self, params: $crate::PlotParams) -> Self {
+                self.plot_params = params;
+                self
+            }
+        }
+    };
+}
+pub(crate) use plot_params_setters;
+
+/// Colour scales for heatmaps such as spectrograms.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 #[non_exhaustive]
-pub enum PlotType {
-    /// Waveform plot with the given parameters.
-    Waveform(Box<WaveformPlotParams>),
-    /// Spectrogram plot (parameters are separate).
-    Spectrogram,
+pub enum Colormap {
+    /// Dark blue to yellow, even in brightness. The default.
+    #[default]
+    Viridis,
+    /// Black through purple to pale yellow.
+    Magma,
+    /// Black through red to yellow.
+    Inferno,
+    /// Blue through purple to yellow.
+    Plasma,
+    /// Blue to yellow, readable with colour blindness.
+    Cividis,
+    /// Black to white.
+    Greys,
+    /// Black through red and yellow to white.
+    Hot,
+    /// Blue through cyan and yellow to red.
+    Jet,
+    /// Red to blue, for values on both sides of zero.
+    RdBu,
 }
 
-/// Strategy for rendering multi-channel audio in a single plot.
-///
-/// # Purpose
-///
-/// Defines how to collapse or lay out multiple channels when plotting: averaging
-/// into mono, displaying each channel separately in a grid, selecting a single
-/// channel, or overlapping all channels on the same axes.
-///
-/// # Intended Usage
-///
-/// Pass this as a field in `*PlotParams` structs. The plot rendering code
-/// queries the strategy to determine the subplot layout and trace configuration.
-///
-/// # Invariants
-///
-/// The `Separate` variant carries a [`Layout`] value that specifies whether
-/// separate subplots are arranged vertically or horizontally.
+impl Colormap {
+    /// The Plotly name of the colour scale.
+    #[must_use]
+    pub const fn plotly_name(self) -> &'static str {
+        match self {
+            Self::Viridis => "Viridis",
+            Self::Magma => "Magma",
+            Self::Inferno => "Inferno",
+            Self::Plasma => "Plasma",
+            Self::Cividis => "Cividis",
+            Self::Greys => "Greys",
+            Self::Hot => "Hot",
+            Self::Jet => "Jet",
+            Self::RdBu => "RdBu",
+        }
+    }
+}
+
+/// How a waveform or spectrogram plot shows audio with more than one channel.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum ChannelManagementStrategy {
-    /// Average all channels into a single mono trace.
+    /// The average of all channels, as one trace.
     Average,
-    /// Display each channel in a separate subplot using the specified layout.
+    /// Each channel in its own panel, stacked or side by side.
     ///
-    /// Waveform and spectrogram plots draw at most [`MAX_SEPARATE_CHANNELS`]
-    /// subplots; audio with more channels is rejected with an error.
+    /// At most [`MAX_SEPARATE_CHANNELS`] panels; audio with more channels is
+    /// rejected with an error.
     Separate(Layout),
-    /// Display only the first channel.
+    /// Only the first channel.
     First,
-    /// Display only the last channel.
+    /// Only the last channel.
     Last,
-    /// Overlay all channels on the same axes with distinct colors.
+    /// All channels on the same axes, in different colours. Waveforms only.
     Overlap,
 }
 
-/// The most channels a waveform or spectrogram plot draws as separate subplots
-/// ([`ChannelManagementStrategy::Separate`]); each subplot has its own pair of axes.
+/// The most channels a waveform or spectrogram plot draws in separate panels
+/// ([`ChannelManagementStrategy::Separate`]).
 pub const MAX_SEPARATE_CHANNELS: usize = 8;
 
 /// Rejects [`ChannelManagementStrategy::Separate`] for audio with more than
@@ -572,7 +412,7 @@ pub const MAX_SEPARATE_CHANNELS: usize = 8;
 pub(crate) fn check_separate_channels(
     strategy: ChannelManagementStrategy,
     num_channels: usize,
-) -> audio_samples::AudioSampleResult<()> {
+) -> AudioSampleResult<()> {
     if matches!(strategy, ChannelManagementStrategy::Separate(_))
         && num_channels > MAX_SEPARATE_CHANNELS
     {
@@ -580,7 +420,7 @@ pub(crate) fn check_separate_channels(
             audio_samples::ParameterError::invalid_value(
                 "ch_mgmt_strategy",
                 format!(
-                    "Separate draws at most {MAX_SEPARATE_CHANNELS} subplots, but the audio has \
+                    "Separate draws at most {MAX_SEPARATE_CHANNELS} panels, but the audio has \
                      {num_channels} channels; use Average, First, Last or Overlap, or select \
                      channels first"
                 ),
@@ -597,174 +437,134 @@ impl Default for ChannelManagementStrategy {
     }
 }
 
-/// Subplot grid orientation for multi-element plots.
-///
-/// # Purpose
-///
-/// Specifies whether separate subplots are stacked vertically (one column) or
-/// arranged horizontally (one row).
-///
-/// # Intended Usage
-///
-/// Embedded in [`ChannelManagementStrategy::Separate`]. The default is `Vertical`,
-/// which stacks channels top-to-bottom with a shared time axis.
-///
-/// # Invariants
-///
-/// This enum is exhaustive - only two layout directions are supported.
+/// How separate panels are arranged.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 #[non_exhaustive]
 pub enum Layout {
-    /// Stack subplots vertically (one column, multiple rows).
+    /// One column, panels top to bottom, sharing the time axis. The default.
     #[default]
     Vertical,
-    /// Arrange subplots horizontally (one row, multiple columns).
+    /// One row, panels left to right, sharing the vertical axis.
     Horizontal,
 }
 
-/// Audio visualisation operations.
+/// The plot methods for audio. Implemented for every
+/// [`AudioSamples`](audio_samples::AudioSamples).
 ///
-/// # Purpose
-///
-/// Produces interactive plots of audio signals in three representations:
-/// time-domain waveform, time-frequency spectrogram, and single-frame
-/// magnitude spectrum.  All plots are rendered via the `plotly` crate.
-///
-/// # Intended Usage
-///
-/// Use this trait during exploratory analysis or for generating report
-/// artefacts.  Each method returns an opaque plot object that can be
-/// rendered to HTML or saved to a file - consult the `WaveformPlot`,
-/// `SpectrogramPlot`, and `MagnitudeSpectrumPlot` types for output
-/// options.
-///
-/// # Invariants
-///
-/// The trait is implemented for every [`AudioSamples`]; import it to call the
-/// methods:
+/// Each plot has two methods: `plot_x()` draws with default parameters and
+/// `plot_x_with(&params)` with the given ones. Plotting never changes the audio.
 ///
 /// ```rust
-/// use audio_samples::{sample_rate, sine_wave};
-/// use audio_samples_plotting::{AudioPlotting, PlotUtils, WaveformPlotParams};
+/// use audio_samples::{sample_rate, stereo_sine_wave};
+/// use audio_samples_plotting::{AudioPlotting, PlotUtils, SpectrogramPlotParams};
 /// use std::time::Duration;
 ///
-/// let audio = sine_wave::<f64>(440.0, Duration::from_millis(50), sample_rate!(8000), 0.5);
-/// let html = audio.plot_waveform(&WaveformPlotParams::default()).unwrap().html().unwrap();
-/// assert!(html.contains("<html"));
+/// let audio = stereo_sine_wave::<f32>(440.0, Duration::from_millis(200), sample_rate!(16000), 0.5);
+/// let waveform = audio.plot_waveform()?;
+/// let spectrogram = audio.plot_spectrogram_with(&SpectrogramPlotParams::linear_db())?;
+/// let lissajous = audio.plot_lissajous()?;
+/// # Ok::<(), audio_samples::AudioSampleError>(())
 /// ```
-///
-/// Plot methods do not modify the audio signal.  Errors are only returned
-/// when the underlying spectrogram or FFT computation fails (e.g. if the
-/// signal is too short for the requested window size).
 pub trait AudioPlotting: AudioTransforms
 where
     Self::Sample: StandardSample,
 {
-    /// Renders a time-domain waveform plot.
-    ///
-    /// Draws the amplitude of each sample against time, one trace per channel.
-    ///
-    /// # Arguments
-    ///
-    /// - `params` - Visual parameters: title, axis labels, colour scheme,
-    ///   and time range.
-    ///
-    /// # Returns
-    ///
-    /// A [`WaveformPlot`] that can be rendered to HTML or saved to a file.
+    /// Amplitude against time, with [`WaveformPlotParams::default`].
     ///
     /// # Errors
     ///
-    /// Returns [audio_samples::AudioSampleError::Processing] if the internal rendering
-    /// pipeline fails.
-    fn plot_waveform(&self, params: &WaveformPlotParams) -> AudioSampleResult<WaveformPlot>;
+    /// See [`plot_waveform_with`](Self::plot_waveform_with).
+    fn plot_waveform(&self) -> AudioSampleResult<WaveformPlot> {
+        self.plot_waveform_with(&WaveformPlotParams::default())
+    }
 
-    /// Renders a time-frequency spectrogram plot.
-    ///
-    /// Computes an STFT and displays the resulting magnitude (or log-magnitude)
-    /// as a heat-map with time on the x-axis and frequency on the y-axis.
-    ///
-    /// # Arguments
-    ///
-    /// - `params` - Spectrogram and visual parameters: STFT window size, hop
-    ///   size, frequency range, colour scale, and title.
-    ///
-    /// # Returns
-    ///
-    /// A [`SpectrogramPlot`] that can be rendered to HTML or saved to a file.
+    /// Amplitude against time.
     ///
     /// # Errors
     ///
-    /// Returns [audio_samples::AudioSampleError::Processing] if the STFT computation fails
-    /// (e.g. signal shorter than the STFT window).
-    fn plot_spectrogram(
+    /// A parameter error if the strategy is
+    /// [`Separate`](ChannelManagementStrategy::Separate) and the audio has more
+    /// than [`MAX_SEPARATE_CHANNELS`] channels.
+    fn plot_waveform_with(&self, params: &WaveformPlotParams) -> AudioSampleResult<WaveformPlot>;
+
+    /// A mel spectrogram in decibels, with [`SpectrogramPlotParams::default`].
+    ///
+    /// # Errors
+    ///
+    /// See [`plot_spectrogram_with`](Self::plot_spectrogram_with).
+    fn plot_spectrogram(&self) -> AudioSampleResult<SpectrogramPlot> {
+        self.plot_spectrogram_with(&SpectrogramPlotParams::default())
+    }
+
+    /// A spectrogram: time across, frequency up, level as colour.
+    ///
+    /// # Errors
+    ///
+    /// - A parameter error if `stft_params` is `None`, the strategy is
+    ///   [`Overlap`](ChannelManagementStrategy::Overlap), or the strategy is
+    ///   `Separate` with more than [`MAX_SEPARATE_CHANNELS`] channels.
+    /// - The error of the spectrogram computation, for example when a mel
+    ///   range lies above the Nyquist frequency.
+    fn plot_spectrogram_with(
         &self,
         params: &SpectrogramPlotParams,
     ) -> AudioSampleResult<SpectrogramPlot>;
 
-    /// Renders a magnitude spectrum plot for a single frame.
-    ///
-    /// Applies an FFT to the audio and displays the per-bin magnitudes on
-    /// a frequency axis, optionally on a logarithmic scale.
-    ///
-    /// # Arguments
-    ///
-    /// - `params` - Spectrum and visual parameters: FFT size, frequency range,
-    ///   amplitude scale, and title.
-    ///
-    /// # Returns
-    ///
-    /// A [`MagnitudeSpectrumPlot`] that can be rendered to HTML or saved to a file.
+    /// The magnitude spectrum of the whole signal in decibels, with
+    /// [`MagnitudeSpectrumParams::default`].
     ///
     /// # Errors
     ///
-    /// Returns [audio_samples::AudioSampleError::Processing] if the FFT computation fails.
-    fn plot_magnitude_spectrum(
+    /// See [`plot_magnitude_spectrum_with`](Self::plot_magnitude_spectrum_with).
+    fn plot_magnitude_spectrum(&self) -> AudioSampleResult<MagnitudeSpectrumPlot> {
+        self.plot_magnitude_spectrum_with(&MagnitudeSpectrumParams::default())
+    }
+
+    /// The magnitude spectrum of the whole signal.
+    ///
+    /// # Errors
+    ///
+    /// The error of the FFT, or a parameter error for an empty frequency range.
+    fn plot_magnitude_spectrum_with(
         &self,
         params: &MagnitudeSpectrumParams,
     ) -> AudioSampleResult<MagnitudeSpectrumPlot>;
 
-    /// Renders a phase spectrum plot for a single frame.
-    ///
-    /// Applies an FFT to the audio and displays the per-bin phase angle
-    /// (`Complex::arg()`, in radians) on a frequency axis, optionally unwrapped.
-    ///
-    /// # Arguments
-    ///
-    /// - `params` - Phase-spectrum and visual parameters: FFT size, unwrapping,
-    ///   frequency range, and title.
-    ///
-    /// # Returns
-    ///
-    /// A [`PhaseSpectrumPlot`] that can be rendered to HTML or saved to a file.
+    /// The phase spectrum of the whole signal, with [`PhaseSpectrumParams::default`].
     ///
     /// # Errors
     ///
-    /// Returns [audio_samples::AudioSampleError::Processing] if the FFT computation fails,
-    /// or [audio_samples::AudioSampleError::Feature] if the `transforms` feature is disabled.
-    fn plot_phase_spectrum(
+    /// See [`plot_phase_spectrum_with`](Self::plot_phase_spectrum_with).
+    fn plot_phase_spectrum(&self) -> AudioSampleResult<PhaseSpectrumPlot> {
+        self.plot_phase_spectrum_with(&PhaseSpectrumParams::default())
+    }
+
+    /// The phase of each frequency bin of the whole signal, in radians.
+    ///
+    /// # Errors
+    ///
+    /// The error of the FFT, or a parameter error for an empty frequency range.
+    fn plot_phase_spectrum_with(
         &self,
         params: &PhaseSpectrumParams,
     ) -> AudioSampleResult<PhaseSpectrumPlot>;
 
-    /// Renders a Lissajous (stereo X-Y) plot.
-    ///
-    /// Scatters channel 0 (x) against channel 1 (y) for a 2-channel signal - the
-    /// standard stereo correlation / phase visualization.
-    ///
-    /// # Arguments
-    ///
-    /// - `params` - Visual parameters and an optional point cap.
-    ///
-    /// # Returns
-    ///
-    /// A [`LissajousPlot`] that can be rendered to HTML or saved to a file.
+    /// The left channel against the right, with [`LissajousParams::default`].
     ///
     /// # Errors
     ///
-    /// Returns [audio_samples::AudioSampleError::Parameter] if the audio does not have
-    /// exactly two channels.
-    fn plot_lissajous(&self, params: &LissajousParams) -> AudioSampleResult<LissajousPlot>;
+    /// See [`plot_lissajous_with`](Self::plot_lissajous_with).
+    fn plot_lissajous(&self) -> AudioSampleResult<LissajousPlot> {
+        self.plot_lissajous_with(&LissajousParams::default())
+    }
+
+    /// The left channel against the right, drawn as a line from sample to
+    /// sample: a stereo X-Y plot, also called a vectorscope.
+    ///
+    /// # Errors
+    ///
+    /// A layout error if the audio does not have exactly two channels.
+    fn plot_lissajous_with(&self, params: &LissajousParams) -> AudioSampleResult<LissajousPlot>;
 }
 
 impl<T> AudioPlotting for AudioSamples<'_, T>
@@ -772,40 +572,37 @@ where
     T: StandardSample,
 {
     #[inline]
-    fn plot_waveform(&self, params: &WaveformPlotParams) -> AudioSampleResult<WaveformPlot> {
-        create_waveform_plot(self, params)
+    fn plot_waveform_with(&self, params: &WaveformPlotParams) -> AudioSampleResult<WaveformPlot> {
+        waveform::create(self, params)
     }
 
     #[inline]
-    fn plot_spectrogram(
+    fn plot_spectrogram_with(
         &self,
         params: &SpectrogramPlotParams,
     ) -> AudioSampleResult<SpectrogramPlot> {
-        spectrograms::create_spectrogram_plot(self, params)
+        spectrograms::create(self, params)
     }
 
     #[inline]
-    fn plot_magnitude_spectrum(
+    fn plot_magnitude_spectrum_with(
         &self,
-        params: &spectrum::MagnitudeSpectrumParams,
-    ) -> AudioSampleResult<spectrum::MagnitudeSpectrumPlot> {
-        spectrum::create_magnitude_spectrum_plot(self, params)
+        params: &MagnitudeSpectrumParams,
+    ) -> AudioSampleResult<MagnitudeSpectrumPlot> {
+        spectrum::create(self, params)
     }
 
     #[inline]
-    fn plot_phase_spectrum(
+    fn plot_phase_spectrum_with(
         &self,
-        params: &phase_spectrum::PhaseSpectrumParams,
-    ) -> AudioSampleResult<phase_spectrum::PhaseSpectrumPlot> {
-        phase_spectrum::create_phase_spectrum_plot(self, params)
+        params: &PhaseSpectrumParams,
+    ) -> AudioSampleResult<PhaseSpectrumPlot> {
+        phase_spectrum::create(self, params)
     }
 
     #[inline]
-    fn plot_lissajous(
-        &self,
-        params: &lissajous::LissajousParams,
-    ) -> AudioSampleResult<lissajous::LissajousPlot> {
-        lissajous::create_lissajous_plot(self, params)
+    fn plot_lissajous_with(&self, params: &LissajousParams) -> AudioSampleResult<LissajousPlot> {
+        lissajous::create(self, params)
     }
 }
 
@@ -841,18 +638,5 @@ mod decimate_tests {
             decimate_waveform(&time, &amp, 10),
             (time.to_vec(), amp.to_vec())
         );
-    }
-}
-
-#[cfg(all(test, feature = "static-plots"))]
-mod tests {
-    use plotly_static::ImageFormat;
-
-    #[test]
-    fn image_format_ignores_letter_case() {
-        assert!(matches!(super::image_format("SVG"), ImageFormat::SVG));
-        assert!(matches!(super::image_format("Jpg"), ImageFormat::JPEG));
-        assert!(matches!(super::image_format("WEBP"), ImageFormat::WEBP));
-        assert!(matches!(super::image_format("png"), ImageFormat::PNG));
     }
 }

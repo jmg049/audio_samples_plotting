@@ -16,17 +16,14 @@
 //! let chroma = Array2::<f64>::zeros((12, 100));
 //! let params = MatrixPlotParams::new(AxisKind::Time, AxisKind::Chroma);
 //! let plot = plot_matrix(chroma.view(), &params).unwrap();
-//! assert!(plot.html().unwrap().contains("<html"));
+//! assert!(plot.html().contains("<html"));
 //! ```
 
-use std::path::Path;
-
 use ndarray::{ArrayView1, ArrayView2};
-use plotly::common::{ColorScale, ColorScalePalette, Fill, Mode, Title};
-use plotly::layout::{Axis, AxisType, BarMode, Layout};
-use plotly::{HeatMap, Plot, Scatter};
+use serde_json::{Value, json};
 
-use crate::PlotUtils;
+use crate::Colormap;
+use crate::figure::{Figure, impl_plot_utils};
 use audio_samples::utils::audio_math::{
     MelScale, cqt_frequencies, key_to_notes, mel_frequencies_with_scale,
 };
@@ -138,46 +135,14 @@ impl MatrixPlotParams {
     }
 }
 
-/// A rendered plot of a matrix or waveform.
-#[derive(Clone)]
+/// A plot of a matrix or a simplified waveform. Output it with
+/// [`PlotUtils`](crate::PlotUtils).
+#[derive(Debug, Clone)]
 pub struct MatrixPlot {
-    plot: Plot,
+    figure: Figure,
 }
 
-impl PlotUtils for MatrixPlot {
-    fn html(&self) -> AudioSampleResult<String> {
-        Ok(self.plot.to_html())
-    }
-
-    #[cfg(feature = "html_view")]
-    fn show(&self) -> AudioSampleResult<()> {
-        let html = self.html()?;
-        html_view::show(html).map_err(|e| {
-            audio_samples::AudioSampleError::Processing(
-                audio_samples::ProcessingError::external_dependency(
-                    "html_view",
-                    "show",
-                    e.to_string(),
-                ),
-            )
-        })?;
-        Ok(())
-    }
-
-    fn save<P: AsRef<Path>>(&self, path: P) -> AudioSampleResult<()> {
-        let path = path.as_ref();
-        match path.extension().and_then(|s| s.to_str()).unwrap_or("html") {
-            "html" => std::fs::write(path, self.html()?)
-                .map_err(|e| audio_samples::AudioSampleError::io("save", &e)),
-            other => invalid(
-                "file_extension",
-                format!(
-                    "{other}: a matrix plot saves as html; open it in a browser to export an image"
-                ),
-            ),
-        }
-    }
-}
+impl_plot_utils!(MatrixPlot);
 
 fn coords(kind: AxisKind, n: usize, p: &MatrixPlotParams) -> AudioSampleResult<Vec<f64>> {
     let sr = p.sample_rate;
@@ -214,16 +179,13 @@ fn coords(kind: AxisKind, n: usize, p: &MatrixPlotParams) -> AudioSampleResult<V
     })
 }
 
-fn decorate(
-    axis: Axis,
-    kind: AxisKind,
-    values: &[f64],
-    p: &MatrixPlotParams,
-) -> AudioSampleResult<Axis> {
+/// The layout object of an axis that shows `kind`, with ticks at `values`.
+fn decorate(kind: AxisKind, values: &[f64], p: &MatrixPlotParams) -> AudioSampleResult<Value> {
+    let title = |text: &str| json!({"title": {"text": text}});
     Ok(match kind {
-        AxisKind::Off => axis.visible(false),
-        AxisKind::Frames => axis.title(Title::with_text("Frames")),
-        AxisKind::Time => axis.title(Title::with_text("Time (s)")),
+        AxisKind::Off => json!({"visible": false}),
+        AxisKind::Frames => title("Frames"),
+        AxisKind::Time => title("Time (s)"),
         AxisKind::Lag => {
             let end = values.last().copied().unwrap_or(0.0);
             let picks: Vec<f64> = (0..=8).map(|i| end * f64::from(i) / 8.0).collect();
@@ -231,13 +193,11 @@ fn decorate(
                 .iter()
                 .map(|v| format!("{:.3}", if *v > 0.5 * end { v - end } else { *v }))
                 .collect();
-            axis.title(Title::with_text("Lag (s)"))
-                .tick_values(picks)
-                .tick_text(text)
+            json!({"title": {"text": "Lag (s)"}, "tickvals": picks, "ticktext": text})
         }
-        AxisKind::Linear => axis.title(Title::with_text("Hz")),
+        AxisKind::Linear => title("Frequency (Hz)"),
         AxisKind::Log | AxisKind::Mel | AxisKind::Cqt => {
-            axis.title(Title::with_text("Hz")).type_(AxisType::Log)
+            json!({"title": {"text": "Frequency (Hz)"}, "type": "log"})
         }
         AxisKind::CqtNote => {
             let names = key_to_notes(&p.key, false, false)?;
@@ -252,10 +212,7 @@ fn decorate(
                     )
                 })
                 .collect();
-            axis.title(Title::with_text("Note"))
-                .type_(AxisType::Log)
-                .tick_values(values.to_vec())
-                .tick_text(text)
+            json!({"title": {"text": "Note"}, "type": "log", "tickvals": values, "ticktext": text})
         }
         AxisKind::Chroma => {
             let names = key_to_notes(&p.key, false, false)?;
@@ -263,19 +220,14 @@ fn decorate(
                 .iter()
                 .map(|&v| names[(v.round() as i64).rem_euclid(12) as usize].clone())
                 .collect();
-            axis.title(Title::with_text("Pitch class"))
-                .tick_values(values.to_vec())
-                .tick_text(text)
+            json!({"title": {"text": "Pitch class"}, "tickvals": values, "ticktext": text})
         }
-        AxisKind::Tempo => axis.title(Title::with_text("BPM")).type_(AxisType::Log),
-        AxisKind::Tonnetz => axis
-            .title(Title::with_text("Tonnetz"))
-            .tick_values((0..6).map(f64::from).collect())
-            .tick_text(
-                ["5x", "5y", "m3x", "m3y", "M3x", "M3y"]
-                    .map(String::from)
-                    .to_vec(),
-            ),
+        AxisKind::Tempo => json!({"title": {"text": "Tempo (BPM)"}, "type": "log"}),
+        AxisKind::Tonnetz => json!({
+            "title": {"text": "Tonnetz"},
+            "tickvals": [0, 1, 2, 3, 4, 5],
+            "ticktext": ["5x", "5y", "m3x", "m3y", "M3x", "M3y"],
+        }),
     })
 }
 
@@ -338,26 +290,43 @@ pub fn plot_matrix<F: AudioFloat>(
     let y = coords(params.y_axis, rows, params)?;
     let as_f64 = data.mapv(|v| v.to_f64().unwrap_or(f64::NAN));
     let values = scale_values(&as_f64.view(), params);
-    let palette = if matches!(params.value_scale, ValueScale::Linear)
+    let colormap = if matches!(params.value_scale, ValueScale::Linear)
         && as_f64.iter().any(|v| *v < 0.0)
         && as_f64.iter().any(|v| *v > 0.0)
     {
-        ColorScalePalette::RdBu
+        Colormap::RdBu
     } else {
-        ColorScalePalette::Viridis
+        Colormap::Viridis
     };
-    let trace =
-        HeatMap::new(x.clone(), y.clone(), values).color_scale(ColorScale::Palette(palette));
-    let mut plot = Plot::new();
-    plot.add_trace(trace);
-    let mut layout = Layout::new()
-        .x_axis(decorate(Axis::new(), params.x_axis, &x, params)?)
-        .y_axis(decorate(Axis::new(), params.y_axis, &y, params)?);
-    if let Some(t) = &params.title {
-        layout = layout.title(Title::with_text(t.clone()));
+    let mut colorscale = json!(colormap.plotly_name());
+    let mut mid = Value::Null;
+    if colormap == Colormap::RdBu {
+        // Zero in the middle of the scale, red for negative values.
+        colorscale = json!([
+            [0.0, "rgb(5,48,97)"],
+            [0.5, "rgb(247,247,247)"],
+            [1.0, "rgb(103,0,31)"]
+        ]);
+        mid = json!(0.0);
     }
-    plot.set_layout(layout);
-    Ok(MatrixPlot { plot })
+    let mut trace = json!({
+        "type": "heatmap",
+        "x": x,
+        "y": y,
+        "z": values,
+        "colorscale": colorscale,
+    });
+    if !mid.is_null() {
+        trace["zmid"] = mid;
+    }
+    let mut figure = Figure::new();
+    figure.add_trace(trace);
+    figure.set_axis("x", decorate(params.x_axis, &x, params)?);
+    figure.set_axis("y", decorate(params.y_axis, &y, params)?);
+    if let Some(t) = &params.title {
+        figure.set_layout(json!({"title": {"text": t}}));
+    }
+    Ok(MatrixPlot { figure })
 }
 
 fn block_peaks<F: AudioFloat>(y: ArrayView1<'_, F>, hop: usize) -> Vec<f64> {
@@ -392,7 +361,7 @@ fn block_peaks<F: AudioFloat>(y: ArrayView1<'_, F>, hop: usize) -> Vec<f64> {
 ///
 /// let y = Array1::<f64>::zeros(1000);
 /// let plot = plot_waveform_bars(y.view(), 22050.0, 50, 0.4).unwrap();
-/// assert!(plot.html().unwrap().contains("<html"));
+/// assert!(plot.html().contains("<html"));
 /// assert!(plot_waveform_bars(y.view(), 22050.0, 0, 0.4).is_err());
 /// ```
 pub fn plot_waveform_bars<F: AudioFloat>(
@@ -422,15 +391,22 @@ pub fn plot_waveform_bars<F: AudioFloat>(
     let centres: Vec<f64> = (0..peaks.len()).map(|i| (i as f64 + 0.5) * slot).collect();
     let lower: Vec<f64> = peaks.iter().map(|p| -p).collect();
     let width = slot * (1.0 - gap_ratio);
-    let mut plot = Plot::new();
-    plot.add_trace(plotly::Bar::new(centres.clone(), peaks).width(width));
-    plot.add_trace(plotly::Bar::new(centres, lower).width(width));
-    plot.set_layout(
-        Layout::new()
-            .bar_mode(BarMode::Relative)
-            .x_axis(Axis::new().title(Title::with_text("Time (s)"))),
-    );
-    Ok(MatrixPlot { plot })
+    let mut figure = Figure::new();
+    for (name, heights) in [("Peak", peaks), ("Negative peak", lower)] {
+        figure.add_trace(json!({
+            "type": "bar",
+            "name": name,
+            "x": centres,
+            "y": heights,
+            "width": width,
+            "marker": {"color": crate::PALETTE[0]},
+            "showlegend": false,
+        }));
+    }
+    figure.set_layout(json!({"barmode": "relative"}));
+    figure.set_axis("x", json!({"title": {"text": "Time (s)"}}));
+    figure.set_axis("y", json!({"title": {"text": "Amplitude"}}));
+    Ok(MatrixPlot { figure })
 }
 
 /// Draws a waveform riding on its pitch track, with the amplitude displacing the frequency
@@ -457,7 +433,7 @@ pub fn plot_waveform_bars<F: AudioFloat>(
 ///
 /// let y = Array1::<f64>::zeros(2048);
 /// let plot = plot_waveform_f0(y.view(), array![220.0, 220.0].view(), 22050.0, 1024, 12).unwrap();
-/// assert!(plot.html().unwrap().contains("<html"));
+/// assert!(plot.html().contains("<html"));
 /// ```
 pub fn plot_waveform_f0<F: AudioFloat>(
     y: ArrayView1<'_, F>,
@@ -499,28 +475,36 @@ pub fn plot_waveform_f0<F: AudioFloat>(
     let lower: Vec<f64> = (0..n)
         .map(|i| f0[i] * 2f64.powf(-peaks[i] / largest * octaves))
         .collect();
-    let mut plot = Plot::new();
-    plot.add_trace(Scatter::new(times.clone(), upper).mode(Mode::Lines));
-    plot.add_trace(
-        Scatter::new(times, lower)
-            .mode(Mode::Lines)
-            .fill(Fill::ToNextY),
+    let mut figure = Figure::new();
+    figure.add_trace(json!({
+        "type": "scatter",
+        "mode": "lines",
+        "x": times,
+        "y": upper,
+        "line": {"color": crate::PALETTE[0], "width": 1},
+        "showlegend": false,
+    }));
+    figure.add_trace(json!({
+        "type": "scatter",
+        "mode": "lines",
+        "x": times,
+        "y": lower,
+        "fill": "tonexty",
+        "line": {"color": crate::PALETTE[0], "width": 1},
+        "showlegend": false,
+    }));
+    figure.set_axis("x", json!({"title": {"text": "Time (s)"}}));
+    figure.set_axis(
+        "y",
+        json!({"title": {"text": "Frequency (Hz)"}, "type": "log"}),
     );
-    plot.set_layout(
-        Layout::new()
-            .x_axis(Axis::new().title(Title::with_text("Time (s)")))
-            .y_axis(
-                Axis::new()
-                    .title(Title::with_text("Hz"))
-                    .type_(AxisType::Log),
-            ),
-    );
-    Ok(MatrixPlot { plot })
+    Ok(MatrixPlot { figure })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::PlotUtils;
     use ndarray::{Array1, Array2};
 
     #[test]
@@ -541,13 +525,7 @@ mod tests {
             AxisKind::Off,
         ] {
             let p = MatrixPlotParams::new(AxisKind::Time, kind);
-            assert!(
-                plot_matrix(data.view(), &p)
-                    .unwrap()
-                    .html()
-                    .unwrap()
-                    .contains("heatmap")
-            );
+            assert!(plot_matrix(data.view(), &p).unwrap().figure()["data"][0]["type"] == "heatmap");
         }
     }
 
