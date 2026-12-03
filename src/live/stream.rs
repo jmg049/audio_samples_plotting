@@ -229,6 +229,11 @@ impl Latest {
         self.dirty = !self.data.is_empty() || self.dirty;
     }
 
+    /// The newest data.
+    pub fn data(&self) -> &[f64] {
+        &self.data
+    }
+
     /// The data to send, once per change.
     pub fn frame(&mut self) -> Option<&[f64]> {
         if self.dirty {

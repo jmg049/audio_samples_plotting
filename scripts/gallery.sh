@@ -6,6 +6,8 @@
 #   scripts/gallery.sh waveform   # only the examples whose names contain "waveform"
 #
 # The pages load Plotly.js from its CDN, so viewing them needs network access.
+# The live_* examples open a window and run until it closes, so they are listed with
+# the command that runs them instead.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
@@ -16,6 +18,9 @@ filter="${1:-}"
 for path in examples/*.rs; do
     name="$(basename "$path" .rs)"
     if [[ -n "$filter" && "$name" != *"$filter"* ]]; then
+        continue
+    fi
+    if [[ "$name" == live_* ]]; then
         continue
     fi
     echo "running $name"
@@ -43,6 +48,14 @@ done
             echo "<iframe loading=\"lazy\" src=\"$file\"></iframe>"
         done
     done
+    echo '<h2>Live examples</h2>'
+    echo '<p>These open a window that updates while they run. Run them yourself:</p><ul>'
+    for path in examples/live_*.rs; do
+        [[ -f "$path" ]] || continue
+        name="$(basename "$path" .rs)"
+        echo "<li><code>cargo run --example $name --features live-streaming</code></li>"
+    done
+    echo '</ul>'
     echo '</body></html>'
 } > "$out/index.html"
 
