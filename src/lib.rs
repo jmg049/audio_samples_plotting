@@ -13,7 +13,7 @@
 //! use audio_samples_plotting::{AudioPlotting, PlotUtils, WaveformPlotParams};
 //! use std::time::Duration;
 //!
-//! let audio = sine_wave::<f64>(440.0, Duration::from_millis(100), sample_rate!(44100), 0.8);
+//! let audio = sine_wave::<f64>(440.0, Duration::from_millis(100), sample_rate!(44100), 0.8)?;
 //!
 //! let plot = audio.plot_waveform()?;
 //! let page: String = plot.html();
@@ -60,7 +60,7 @@
 //! use audio_samples_plotting::{AudioPlotting, Markers, PlotUtils, TimeOverlays, Track};
 //! use std::time::Duration;
 //!
-//! let audio = sine_wave::<f64>(440.0, Duration::from_millis(500), sample_rate!(16000), 0.5);
+//! let audio = sine_wave::<f64>(440.0, Duration::from_millis(500), sample_rate!(16000), 0.5)?;
 //! let plot = audio
 //!     .plot_waveform()?
 //!     .add_track(Track::rms(&audio, nzu!(1024), nzu!(256)))
@@ -459,7 +459,7 @@ pub enum Layout {
 /// use audio_samples_plotting::{AudioPlotting, PlotUtils, SpectrogramPlotParams};
 /// use std::time::Duration;
 ///
-/// let audio = stereo_sine_wave::<f32>(440.0, Duration::from_millis(200), sample_rate!(16000), 0.5);
+/// let audio = stereo_sine_wave::<f32>(440.0, Duration::from_millis(200), sample_rate!(16000), 0.5)?;
 /// let waveform = audio.plot_waveform()?;
 /// let spectrogram = audio.plot_spectrogram_with(&SpectrogramPlotParams::linear_db())?;
 /// let lissajous = audio.plot_lissajous()?;

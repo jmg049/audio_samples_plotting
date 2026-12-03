@@ -16,7 +16,7 @@ use audio_samples::{nzu, sample_rate, sine_wave};
 use audio_samples_plotting::{AudioPlotting, Markers, PlotUtils, TimeOverlays, Track};
 use std::time::Duration;
 
-let audio = sine_wave::<f64>(440.0, Duration::from_secs(1), sample_rate!(44100), 0.8);
+let audio = sine_wave::<f64>(440.0, Duration::from_secs(1), sample_rate!(44100), 0.8)?;
 
 // One line: a waveform with default settings.
 audio.plot_waveform()?.save("waveform.html")?;

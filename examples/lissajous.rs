@@ -42,7 +42,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let params = LissajousParams::new().title("Chords (left) against drums (right)");
     plots::keep(
         "lissajous_music",
-        &plots::stereo_clip().plot_lissajous_with(&params)?,
+        &plots::stereo_clip()?.plot_lissajous_with(&params)?,
     )?;
     Ok(())
 }

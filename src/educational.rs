@@ -9,10 +9,11 @@
 //!
 //! audio_samples_plotting::educational::install_waveform_panels();
 //!
-//! let audio = sine_wave::<f32>(440.0, Duration::from_millis(50), sample_rate!(8000), 0.8);
+//! let audio = sine_wave::<f32>(440.0, Duration::from_millis(50), sample_rate!(8000), 0.8)?;
 //! let (_, explanations) = audio.explaining(ExplainMode::Both).scale(0.5).explain();
 //! let html = audio_samples::educational::render_explanation_document(&explanations, "Scale");
 //! assert!(html.contains("waveform-panel before"));
+//! # Ok::<(), audio_samples::AudioSampleError>(())
 //! ```
 
 use std::sync::atomic::{AtomicUsize, Ordering};

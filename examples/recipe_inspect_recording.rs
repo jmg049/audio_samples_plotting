@@ -25,7 +25,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         ExampleClip::NoisyRecording,
         Duration::from_secs(6),
         sample_rate!(16000),
-    );
+    )?;
     let rate = audio.sample_rate_hz();
 
     // Core does the analysis.

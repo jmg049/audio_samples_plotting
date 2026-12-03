@@ -45,7 +45,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .freq_range(0.0, 4000.0);
 
     // White noise before and after, as spectrograms with a line at the cut-off.
-    let noise = white_noise::<f64>(Duration::from_secs(2), rate, 0.3, Some(7));
+    let noise = white_noise::<f64>(Duration::from_secs(2), rate, 0.3, Some(7))?;
     let filtered = noise.butterworth_lowpass(order, cutoff)?;
     let spectrogram = |title: &str| {
         SpectrogramPlotParams::linear_db()

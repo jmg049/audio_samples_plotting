@@ -24,7 +24,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         ExampleClip::NoisyRecording,
         Duration::from_secs(4),
         sample_rate!(16000),
-    );
+    )?;
     let after = before.butterworth_highpass(nzu!(4), 120.0)?;
 
     let waveform = |title: &str| WaveformPlotParams::new().title(title);

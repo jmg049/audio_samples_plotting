@@ -23,19 +23,18 @@ pub fn keep(name: &str, plot: &impl PlotUtils) -> std::io::Result<()> {
 /// Two seconds of stereo test audio with different channels: chords on the
 /// left, a drum loop on the right.
 #[allow(dead_code)]
-pub fn stereo_clip() -> audio_samples::AudioSamples<'static, f32> {
+pub fn stereo_clip() -> Result<audio_samples::AudioSamples<'static, f32>, Box<dyn std::error::Error>>
+{
     use audio_samples::utils::generation::{ExampleClip, example_clip};
     let rate = audio_samples::sample_rate!(22050);
     let length = std::time::Duration::from_secs(2);
-    let left = example_clip::<f32>(ExampleClip::Chords, length, rate);
-    let right = example_clip::<f32>(ExampleClip::DrumLoop, length, rate);
-    let channels = ndarray::stack(
-        ndarray::Axis(0),
-        &[
-            left.as_mono().expect("clips are mono").view(),
-            right.as_mono().expect("clips are mono").view(),
-        ],
-    )
-    .expect("the clips have the same length");
-    audio_samples::AudioSamples::new_multi_channel(channels, rate).expect("valid stereo audio")
+    let left = example_clip::<f32>(ExampleClip::Chords, length, rate)?;
+    let right = example_clip::<f32>(ExampleClip::DrumLoop, length, rate)?;
+    let (Some(left), Some(right)) = (left.as_mono(), right.as_mono()) else {
+        return Err("the example clips are mono".into());
+    };
+    let channels = ndarray::stack(ndarray::Axis(0), &[left.view(), right.view()])?;
+    Ok(audio_samples::AudioSamples::new_multi_channel(
+        channels, rate,
+    )?)
 }

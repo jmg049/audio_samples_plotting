@@ -28,7 +28,7 @@ const IMAGE_SIZE: (usize, usize) = (1920, 1080);
 /// use audio_samples_plotting::{AudioPlotting, PlotUtils};
 /// use std::time::Duration;
 ///
-/// let audio = sine_wave::<f64>(440.0, Duration::from_millis(50), sample_rate!(8000), 0.5);
+/// let audio = sine_wave::<f64>(440.0, Duration::from_millis(50), sample_rate!(8000), 0.5)?;
 /// let plot = audio.plot_waveform()?;
 /// let page = plot.html();
 /// assert!(page.contains("Plotly.newPlot"));

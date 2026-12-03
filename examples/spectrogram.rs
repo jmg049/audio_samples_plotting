@@ -20,7 +20,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         ExampleClip::Speech,
         Duration::from_secs(3),
         sample_rate!(16000),
-    );
+    )?;
 
     // The default: mel bands in decibels, zoomed to where the energy is.
     plots::keep("spectrogram", &speech.plot_spectrogram()?)?;
@@ -46,7 +46,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     plots::keep("spectrogram_log", &speech.plot_spectrogram_with(&log)?)?;
 
     // Stereo: one panel per channel, sharing one colour bar.
-    let stereo = plots::stereo_clip();
+    let stereo = plots::stereo_clip()?;
     let params = SpectrogramPlotParams::linear_db().freq_range(0.0, 5000.0);
     plots::keep(
         "spectrogram_stereo",

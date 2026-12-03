@@ -20,7 +20,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         ExampleClip::DrumLoop,
         Duration::from_secs(3),
         sample_rate!(22050),
-    );
+    )?;
     let (window, hop) = (nzu!(1024), nzu!(256));
     let title = |t: &str| WaveformPlotParams::new().title(t);
 

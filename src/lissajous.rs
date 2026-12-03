@@ -10,10 +10,10 @@
 //! use audio_samples_plotting::{AudioPlotting, LissajousParams, PlotUtils};
 //! use std::time::Duration;
 //!
-//! let audio = stereo_sine_wave::<f32>(440.0, Duration::from_millis(100), sample_rate!(16000), 0.5);
+//! let audio = stereo_sine_wave::<f32>(440.0, Duration::from_millis(100), sample_rate!(16000), 0.5)?;
 //! let plot = audio.plot_lissajous_with(&LissajousParams::new().max_points(500))?;
 //! assert!(plot.figure()["data"][0]["x"].as_array().unwrap().len() <= 500);
-//! assert!(audio_samples::sine_wave::<f32>(440.0, Duration::from_millis(10), sample_rate!(16000), 0.5)
+//! assert!(audio_samples::sine_wave::<f32>(440.0, Duration::from_millis(10), sample_rate!(16000), 0.5)?
 //!     .plot_lissajous()
 //!     .is_err());
 //! # Ok::<(), audio_samples::AudioSampleError>(())

@@ -10,7 +10,7 @@
 //! use audio_samples_plotting::{AudioPlotting, PlotUtils, SpectrogramPlotParams, TimeOverlays, Track};
 //! use std::time::Duration;
 //!
-//! let audio = sine_wave::<f64>(1000.0, Duration::from_millis(500), sample_rate!(16000), 0.5);
+//! let audio = sine_wave::<f64>(1000.0, Duration::from_millis(500), sample_rate!(16000), 0.5)?;
 //! let params = SpectrogramPlotParams::linear_db().title("1 kHz tone").freq_range(0.0, 4000.0);
 //! let plot = audio
 //!     .plot_spectrogram_with(&params)?
@@ -810,7 +810,8 @@ mod mel_axis_tests {
     /// interior 40 of 42 Slaney mel frequencies from 300 Hz to 6000 Hz.
     #[test]
     fn mel_axis_band_centres() {
-        let audio = sine_wave::<f64>(1000.0, Duration::from_millis(500), sample_rate!(16000), 0.5);
+        let audio =
+            sine_wave::<f64>(1000.0, Duration::from_millis(500), sample_rate!(16000), 0.5).unwrap();
         let mut params = SpectrogramPlotParams::mel_db();
         let mel = MelParams::new(audio_samples::nzu!(40), 300.0, 6000.0).unwrap();
         if let SpectrogramType::MelDb { mel_params, .. } = &mut params.spectrogram_type {
@@ -833,7 +834,8 @@ mod mel_axis_tests {
     /// 0-8 kHz axis.
     #[test]
     fn plot_uses_signal_sample_rate() {
-        let audio = sine_wave::<f64>(1000.0, Duration::from_millis(500), sample_rate!(16000), 0.5);
+        let audio =
+            sine_wave::<f64>(1000.0, Duration::from_millis(500), sample_rate!(16000), 0.5).unwrap();
         let params = SpectrogramPlotParams::linear_magnitude();
         let data = compute_spectrogram_data(&audio, &params).unwrap();
         assert!((data.freq_axis.last().unwrap() - 8000.0).abs() < 1e-6);

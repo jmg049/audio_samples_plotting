@@ -24,7 +24,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         Duration::from_secs(3),
         sample_rate!(16000),
         0.5,
-    );
+    )?;
     let (window, hop) = (nzu!(2048), nzu!(512));
     let params = SpectrogramPlotParams::linear_db().title("Chirp from 200 Hz to 2 kHz");
     let plot = sweep
@@ -40,7 +40,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         ExampleClip::Speech,
         Duration::from_secs(3),
         sample_rate!(16000),
-    );
+    )?;
     let (window, hop) = (nzu!(1024), nzu!(256));
     let contour = speech.track_pitch(window, hop, PitchDetectionMethod::Yin, 0.15, 80.0, 500.0)?;
     let half_window = window.get() as f64 / 2.0 / speech.sample_rate_hz();

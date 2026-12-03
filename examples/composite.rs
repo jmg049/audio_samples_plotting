@@ -22,7 +22,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         ExampleClip::ChordsAndDrums,
         Duration::from_secs(4),
         sample_rate!(22050),
-    );
+    )?;
 
     // Zooming either plot zooms both, so the hits line up with the spectrogram.
     let waveform = clip
