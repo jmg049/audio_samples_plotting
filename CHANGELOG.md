@@ -66,8 +66,9 @@ All notable changes to this project are documented here.
 - The magnitude spectrum applies a Hann window by default (`window_type` was
   ignored before), scales magnitudes so a sine of amplitude `A` reads `A`, and
   draws values more than `top_db` (120) dB below the peak at that level.
-- `LissajousParams::max_points` defaults to 20 000, and the plot draws a line
-  with equal axis scales and guides for identical and opposite channels.
+- `LissajousParams::max_points` defaults to 50 000. The plot draws a line from
+  sample to sample (dots when it skips samples), with equal axis scales and
+  guides for identical and opposite channels.
 - `plotly` and `base64` are no longer dependencies.
 
 ### Removed

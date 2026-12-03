@@ -24,6 +24,7 @@ use serde_json::{Value, json};
 
 use crate::Colormap;
 use crate::figure::{Figure, impl_plot_utils};
+use crate::freq_axis::FreqAxis;
 use audio_samples::utils::audio_math::{
     MelScale, cqt_frequencies, key_to_notes, mel_frequencies_with_scale,
 };
@@ -197,7 +198,15 @@ fn decorate(kind: AxisKind, values: &[f64], p: &MatrixPlotParams) -> AudioSample
         }
         AxisKind::Linear => title("Frequency (Hz)"),
         AxisKind::Log | AxisKind::Mel | AxisKind::Cqt => {
-            json!({"title": {"text": "Frequency (Hz)"}, "type": "log"})
+            let low = values
+                .iter()
+                .copied()
+                .filter(|v| *v > 0.0)
+                .fold(f64::INFINITY, f64::min);
+            let high = values.iter().copied().fold(0.0, f64::max);
+            let mut axis = FreqAxis::Log.layout(low, high);
+            axis["title"] = json!({"text": "Frequency (Hz)"});
+            axis
         }
         AxisKind::CqtNote => {
             let names = key_to_notes(&p.key, false, false)?;
@@ -316,6 +325,9 @@ pub fn plot_matrix<F: AudioFloat>(
         "z": values,
         "colorscale": colorscale,
     });
+    if !matches!(params.value_scale, ValueScale::Linear) {
+        trace["colorbar"] = json!({"title": {"text": "dB", "side": "right"}});
+    }
     if !mid.is_null() {
         trace["zmid"] = mid;
     }
