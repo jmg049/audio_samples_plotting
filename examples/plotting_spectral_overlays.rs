@@ -54,7 +54,7 @@ fn main() -> audio_samples::AudioSampleResult<()> {
     // Example 1: Spectrogram with spectral centroid overlay
     println!("\n--- Spectral Centroid Overlay ---");
     let (centroid_times, centroid_values) =
-        dsp_overlays::compute_windowed_spectral_centroid(&audio.borrow(), window_size, hop_size);
+        dsp_overlays::compute_windowed_spectral_centroid(&audio, window_size, hop_size);
 
     println!(
         "Computed spectral centroid for {} windows",
@@ -83,7 +83,7 @@ fn main() -> audio_samples::AudioSampleResult<()> {
     println!("\n--- Spectral Rolloff Overlay ---");
     let rolloff_percent = 0.85; // 85% energy cutoff
     let (rolloff_times, rolloff_values) = dsp_overlays::compute_windowed_spectral_rolloff(
-        &audio.borrow(),
+        &audio,
         window_size,
         hop_size,
         rolloff_percent,
@@ -124,24 +124,12 @@ fn main() -> audio_samples::AudioSampleResult<()> {
     // Example 4: Different rolloff percentages comparison
     println!("\n--- Multiple Rolloff Percentages ---");
 
-    let (rolloff_50_times, rolloff_50_values) = dsp_overlays::compute_windowed_spectral_rolloff(
-        &audio.borrow(),
-        window_size,
-        hop_size,
-        0.50,
-    );
-    let (rolloff_85_times, rolloff_85_values) = dsp_overlays::compute_windowed_spectral_rolloff(
-        &audio.borrow(),
-        window_size,
-        hop_size,
-        0.85,
-    );
-    let (rolloff_95_times, rolloff_95_values) = dsp_overlays::compute_windowed_spectral_rolloff(
-        &audio.borrow(),
-        window_size,
-        hop_size,
-        0.95,
-    );
+    let (rolloff_50_times, rolloff_50_values) =
+        dsp_overlays::compute_windowed_spectral_rolloff(&audio, window_size, hop_size, 0.50);
+    let (rolloff_85_times, rolloff_85_values) =
+        dsp_overlays::compute_windowed_spectral_rolloff(&audio, window_size, hop_size, 0.85);
+    let (rolloff_95_times, rolloff_95_values) =
+        dsp_overlays::compute_windowed_spectral_rolloff(&audio, window_size, hop_size, 0.95);
     let comparison_plot = audio
         .plot_spectrogram(&SpectrogramPlotParams::mel_db())?
         .add_spectral_rolloff(rolloff_50_times, rolloff_50_values, Some("Rolloff 50%"))

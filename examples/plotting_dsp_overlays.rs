@@ -83,8 +83,7 @@ fn main() -> audio_samples::AudioSampleResult<()> {
 
     // Example 1: Waveform with RMS envelope
     println!("Creating waveform with RMS envelope overlay...");
-    let (rms_times, rms_values) =
-        dsp_overlays::compute_windowed_rms(&audio.borrow(), window_size, hop_size);
+    let (rms_times, rms_values) = dsp_overlays::compute_windowed_rms(&audio, window_size, hop_size);
 
     let plot_rms = audio
         .plot_waveform(&WaveformPlotParams::default())?
@@ -95,7 +94,7 @@ fn main() -> audio_samples::AudioSampleResult<()> {
     // Example 2: Waveform with Peak envelope
     println!("\nCreating waveform with Peak envelope overlay...");
     let (peak_times, peak_values) =
-        dsp_overlays::compute_windowed_peak(&audio.borrow(), window_size, hop_size);
+        dsp_overlays::compute_windowed_peak(&audio, window_size, hop_size);
 
     let plot_peak = audio
         .plot_waveform(&WaveformPlotParams::default())?
@@ -105,8 +104,7 @@ fn main() -> audio_samples::AudioSampleResult<()> {
 
     // Example 3: Waveform with Zero-Crossing Rate overlay
     println!("\nCreating waveform with ZCR overlay...");
-    let (zcr_times, zcr_values) =
-        dsp_overlays::compute_windowed_zcr(&audio.borrow(), window_size, hop_size);
+    let (zcr_times, zcr_values) = dsp_overlays::compute_windowed_zcr(&audio, window_size, hop_size);
 
     let plot_zcr = audio
         .plot_waveform(&WaveformPlotParams::default())?
@@ -118,7 +116,7 @@ fn main() -> audio_samples::AudioSampleResult<()> {
     // Example 4: Waveform with Energy overlay
     println!("\nCreating waveform with Energy overlay...");
     let (energy_times, energy_values) =
-        dsp_overlays::compute_windowed_energy(&audio.borrow(), window_size, hop_size);
+        dsp_overlays::compute_windowed_energy(&audio, window_size, hop_size);
 
     let plot_energy = audio
         .plot_waveform(&WaveformPlotParams::default())?
@@ -129,10 +127,9 @@ fn main() -> audio_samples::AudioSampleResult<()> {
 
     // Example 5: Waveform with multiple overlays combined
     println!("\nCreating waveform with multiple overlays...");
-    let (rms_times, rms_values) =
-        dsp_overlays::compute_windowed_rms(&audio.borrow(), window_size, hop_size);
+    let (rms_times, rms_values) = dsp_overlays::compute_windowed_rms(&audio, window_size, hop_size);
     let (peak_times, peak_values) =
-        dsp_overlays::compute_windowed_peak(&audio.borrow(), window_size, hop_size);
+        dsp_overlays::compute_windowed_peak(&audio, window_size, hop_size);
 
     let plot_combined = audio
         .plot_waveform(&WaveformPlotParams::default())?
@@ -146,11 +143,11 @@ fn main() -> audio_samples::AudioSampleResult<()> {
 
     // Small window (more temporal detail, noisier)
     let (rms_times_small, rms_values_small) =
-        dsp_overlays::compute_windowed_rms(&audio.borrow(), nzu!(512), nzu!(128));
+        dsp_overlays::compute_windowed_rms(&audio, nzu!(512), nzu!(128));
 
     // Large window (smoother, less temporal detail)
     let (rms_times_large, rms_values_large) =
-        dsp_overlays::compute_windowed_rms(&audio.borrow(), nzu!(4096), nzu!(1024));
+        dsp_overlays::compute_windowed_rms(&audio, nzu!(4096), nzu!(1024));
     let plot_comparison = audio
         .plot_waveform(&WaveformPlotParams::default())?
         .add_rms_envelope(rms_times_small, rms_values_small, Some("red"), Some(1.0))
