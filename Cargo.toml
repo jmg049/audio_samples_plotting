@@ -83,6 +83,8 @@ plotly_static = { version = "0.1.0", features = [
     "webdriver_download",
 ], optional = true }
 html_view = { version = "0.2.2", optional = true }
+audio_samples_streaming = { version = "0.1.0", optional = true }
+non-empty-slice = { version = "0.6", optional = true }
 
 [features]
 default = []
@@ -93,6 +95,13 @@ static-plots = ["dep:plotly_static"]
 html_view = ["dep:html_view"]
 # Before and after waveform panels in `audio_samples` explanation documents.
 educational = ["audio_samples/educational"]
+# Live plots: update a plot in an open window, scrolling views fed with audio as
+# it arrives, and controls whose values Rust reads while it runs.
+live = ["html_view", "dep:non-empty-slice", "audio_samples/statistics", "audio_samples/pitch-analysis", "audio_samples/vad"]
+# `live::Tap`: feeds live views from an `audio_samples_streaming` source as it is read.
+live-streaming = ["live", "dep:audio_samples_streaming"]
+# The live examples play through the default output device when one opens.
+live-device = ["live-streaming", "audio_samples_streaming/device"]
 
 [dev-dependencies]
 audio_samples = { version = "3.0.0", features = [
@@ -107,3 +116,11 @@ audio_samples = { version = "3.0.0", features = [
     "pitch-analysis",
     "vad",
 ] }
+
+[[example]]
+name = "live_waveform"
+required-features = ["live"]
+
+[[example]]
+name = "live_filter"
+required-features = ["live-streaming"]

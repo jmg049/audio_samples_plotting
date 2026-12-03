@@ -444,6 +444,12 @@ impl Markers {
         &self.times
     }
 
+    /// The legend name.
+    #[must_use]
+    pub fn legend_name(&self) -> &str {
+        &self.name
+    }
+
     fn label(&self, index: usize) -> Option<String> {
         match &self.labels {
             MarkerLabels::None => None,
@@ -529,6 +535,12 @@ impl Regions {
         self
     }
 
+    /// The legend name.
+    #[must_use]
+    pub fn legend_name(&self) -> &str {
+        &self.name
+    }
+
     /// The spans in seconds.
     #[must_use]
     pub fn spans(&self) -> &[(f64, f64)] {
@@ -610,33 +622,15 @@ pub trait TimeOverlays: sealed::OverlayTarget + Sized {
     /// Draws [`Markers`]: one vertical line per time, with optional labels at the top.
     #[must_use]
     fn add_markers(mut self, markers: Markers) -> Self {
-        let color = markers
-            .color
-            .clone()
-            .unwrap_or_else(|| self.line_color().to_owned());
+        let color = self.line_color();
         let label_size = self.label_size();
-        for (i, &t) in markers.times.iter().enumerate() {
-            let mut line = json!({"color": color, "width": markers.width});
-            if markers.dashed {
-                line["dash"] = json!("dash");
-            }
-            self.overlay_figure().add_shape(json!({
-                "type": "line",
-                "xref": "x",
-                "yref": "paper",
-                "x0": t,
-                "x1": t,
-                "y0": 0,
-                "y1": 1,
-                "line": line,
-                "name": markers.name,
-                "legendgroup": markers.name,
-                "showlegend": i == 0,
-            }));
-            if let Some(text) = markers.label(i) {
-                self.overlay_figure()
-                    .add_annotation(label_at(t, &text, &color, label_size));
-            }
+        let (shapes, labels) = marker_shapes(&markers, color, label_size);
+        let fig = self.overlay_figure();
+        for shape in shapes {
+            fig.add_shape(shape);
+        }
+        for label in labels {
+            fig.add_annotation(label);
         }
         self
     }
@@ -644,27 +638,8 @@ pub trait TimeOverlays: sealed::OverlayTarget + Sized {
     /// Draws [`Regions`]: one shaded span per region, the full height of the plot.
     #[must_use]
     fn add_regions(mut self, regions: Regions) -> Self {
-        let color = regions
-            .color
-            .clone()
-            .unwrap_or_else(|| "#2ca02c".to_owned());
-        for (i, &(start, end)) in regions.spans.iter().enumerate() {
-            self.overlay_figure().add_shape(json!({
-                "type": "rect",
-                "xref": "x",
-                "yref": "paper",
-                "x0": start,
-                "x1": end,
-                "y0": 0,
-                "y1": 1,
-                "fillcolor": color,
-                "opacity": regions.opacity,
-                "line": {"width": 0},
-                "layer": "above",
-                "name": regions.name,
-                "legendgroup": regions.name,
-                "showlegend": i == 0,
-            }));
+        for shape in region_shapes(&regions) {
+            self.overlay_figure().add_shape(shape);
         }
         self
     }
@@ -745,6 +720,69 @@ pub trait TimeOverlays: sealed::OverlayTarget + Sized {
         }
         self
     }
+}
+
+/// The shapes of [`Markers`] on the first time axis, one line per time, and their labels.
+/// `default_color` is used when the markers have no colour of their own.
+pub(crate) fn marker_shapes(
+    markers: &Markers,
+    default_color: &str,
+    label_size: usize,
+) -> (Vec<Value>, Vec<Value>) {
+    let color = markers.color.as_deref().unwrap_or(default_color);
+    let mut shapes = Vec::with_capacity(markers.times.len());
+    let mut labels = Vec::new();
+    for (i, &t) in markers.times.iter().enumerate() {
+        let mut line = json!({"color": color, "width": markers.width});
+        if markers.dashed {
+            line["dash"] = json!("dash");
+        }
+        shapes.push(json!({
+            "type": "line",
+            "xref": "x",
+            "yref": "paper",
+            "x0": t,
+            "x1": t,
+            "y0": 0,
+            "y1": 1,
+            "line": line,
+            "name": markers.name,
+            "legendgroup": markers.name,
+            "showlegend": i == 0,
+        }));
+        if let Some(text) = markers.label(i) {
+            labels.push(label_at(t, &text, color, label_size));
+        }
+    }
+    (shapes, labels)
+}
+
+/// The shapes of [`Regions`] on the first time axis: one shaded span per region.
+pub(crate) fn region_shapes(regions: &Regions) -> Vec<Value> {
+    let color = regions.color.as_deref().unwrap_or("#2ca02c");
+    regions
+        .spans
+        .iter()
+        .enumerate()
+        .map(|(i, &(start, end))| {
+            json!({
+                "type": "rect",
+                "xref": "x",
+                "yref": "paper",
+                "x0": start,
+                "x1": end,
+                "y0": 0,
+                "y1": 1,
+                "fillcolor": color,
+                "opacity": regions.opacity,
+                "line": {"width": 0},
+                "layer": "above",
+                "name": regions.name,
+                "legendgroup": regions.name,
+                "showlegend": i == 0,
+            })
+        })
+        .collect()
 }
 
 /// A label just inside the top of the plot area at time `t`, where it cannot
