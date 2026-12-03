@@ -176,6 +176,14 @@ impl CompositePlot {
         let mut figure = Figure::new();
         let mut next = Offsets::default();
         let mut time_axes: Vec<String> = Vec::new();
+        // Every plot in a column keeps the same room on the right, so stacked
+        // plot areas have the same width and linked time axes line up even
+        // when only some plots have a colour bar or a second vertical axis.
+        let mut column_room = vec![0.0_f64; cols];
+        for (index, part) in self.parts.iter().enumerate().take(rows * cols) {
+            let room = &mut column_room[index % cols];
+            *room = room.max(right_room(part));
+        }
         for (index, part) in self.parts.iter().enumerate() {
             let (row, col) = (index / cols, index % cols);
             if row >= rows {
@@ -185,7 +193,8 @@ impl CompositePlot {
                 x: span(col, cols, false),
                 y: span(row, rows, true),
             };
-            add_part(&mut figure, part, cell, index, &mut next, &mut time_axes);
+            let room = column_room[col];
+            add_part(&mut figure, part, cell, room, index, &mut next, &mut time_axes);
         }
         if self.link_time_axes {
             if let Some((first, rest)) = time_axes.split_first() {
@@ -269,11 +278,43 @@ fn map_paper(object: &mut Value, keys: &[&str], range: [f64; 2]) {
     }
 }
 
-/// Copies one plot's figure into `figure`, inside `cell`.
+/// Whether a plot has a colour bar, and whether it has a second vertical axis.
+fn right_side(part: &Value) -> (bool, bool) {
+    let layout = &part["layout"];
+    let has_colorbar = layout.get("coloraxis").is_some()
+        || part["data"].as_array().is_some_and(|traces| {
+            traces
+                .iter()
+                .any(|t| t["type"] == "heatmap" && t.get("coloraxis").is_none())
+        });
+    let has_secondary = layout
+        .get("meta")
+        .and_then(|m| m.get("secondary_y"))
+        .is_some();
+    (has_colorbar, has_secondary)
+}
+
+/// The width a plot needs at the right of its cell for a colour bar and a
+/// second vertical axis.
+fn right_room(part: &Value) -> f64 {
+    let (has_colorbar, has_secondary) = right_side(part);
+    let mut room = 0.0;
+    if has_secondary {
+        room += SECONDARY_AXIS_ROOM;
+    }
+    if has_colorbar {
+        room += COLORBAR_ROOM;
+    }
+    room
+}
+
+/// Copies one plot's figure into `figure`, inside `cell`, keeping `room` free
+/// at the right of the cell.
 fn add_part(
     figure: &mut Figure,
     part: &Value,
     cell: Cell,
+    room: f64,
     index: usize,
     next: &mut Offsets,
     time_axes: &mut Vec<String>,
@@ -281,22 +322,9 @@ fn add_part(
     let layout = part["layout"].as_object().cloned().unwrap_or_default();
     let traces = part["data"].as_array().cloned().unwrap_or_default();
 
-    // Room on the right for colour bars and a second vertical axis.
-    let has_colorbar = layout.contains_key("coloraxis")
-        || traces
-            .iter()
-            .any(|t| t["type"] == "heatmap" && t.get("coloraxis").is_none());
-    let has_secondary = layout
-        .get("meta")
-        .and_then(|m| m.get("secondary_y"))
-        .is_some();
-    let mut plot_x = cell.x;
-    if has_secondary {
-        plot_x[1] -= SECONDARY_AXIS_ROOM;
-    }
-    if has_colorbar {
-        plot_x[1] -= COLORBAR_ROOM;
-    }
+    // Room on the right for colour bars and a second vertical axis, the same
+    // for every plot in the column.
+    let plot_x = [cell.x[0], cell.x[1] - room];
     let colorbar = json!({
         "x": cell.x[1] - COLORBAR_ROOM + 0.01,
         "xanchor": "left",
@@ -519,6 +547,23 @@ mod tests {
         assert_eq!(shape["xref"], "x2");
         assert!((shape["y0"].as_f64().unwrap() - cell[0]).abs() < 1e-9);
         assert!((shape["y1"].as_f64().unwrap() - cell[1]).abs() < 1e-9);
+    }
+
+    #[test]
+    fn stacked_plots_have_the_same_width() {
+        let audio = sine_wave::<f64>(440.0, Duration::from_millis(300), sample_rate!(16000), 0.5);
+        let page = CompositePlot::new()
+            .add_plot(audio.plot_waveform().unwrap())
+            .add_plot(audio.plot_spectrogram().unwrap())
+            .build()
+            .unwrap();
+        let fig = page.figure();
+        // The spectrogram has a colour bar and the waveform does not; both
+        // plot areas still end at the same place, left of the colour bar.
+        assert_eq!(fig["layout"]["xaxis"]["domain"], fig["layout"]["xaxis2"]["domain"]);
+        let end = fig["layout"]["xaxis"]["domain"][1].as_f64().unwrap();
+        let bar = fig["layout"]["coloraxis"]["colorbar"]["x"].as_f64().unwrap();
+        assert!(end < bar);
     }
 
     #[test]
