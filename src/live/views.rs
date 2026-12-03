@@ -12,7 +12,11 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use audio_samples::operations::traits::{AudioPitchAnalysis, AudioStatistics};
+use audio_samples::operations::OnsetDetectionConfig;
+use audio_samples::operations::traits::{
+    AudioOnsetDetection, AudioPitchAnalysis, AudioStatistics, AudioVoiceActivityDetection,
+};
+use audio_samples::operations::types::VadConfig;
 use audio_samples::{
     AudioData, AudioSampleResult, AudioSamples, ConvertTo, ParameterError, StandardSample,
 };
@@ -27,9 +31,10 @@ use super::sealed::Feed;
 use super::stream::{AppendRing, Latest, StreamKind, StreamSpec, Target};
 use crate::PALETTE;
 use crate::figure::Figure;
+use crate::overlays::{Markers, Regions, marker_shapes, region_shapes};
 
-/// Seconds of audio a view holds before its render thread takes it. Audio past this is
-/// dropped, oldest first, if the render thread stalls.
+/// Seconds of audio a view holds at least before its render thread takes it. Audio past
+/// this, or past the view's window plus a second, is dropped oldest first.
 const INPUT_SECONDS: f64 = 4.0;
 
 static NEXT_VIEW: AtomicU64 = AtomicU64::new(1);
@@ -49,11 +54,17 @@ struct Input {
 }
 
 impl Input {
-    fn new(rate: NonZeroU32) -> Self {
-        let limit = (f64::from(rate.get()) * INPUT_SECONDS) as usize;
+    /// A buffer of `INPUT_SECONDS`, or of `window` plus a second if that is longer, so a
+    /// whole recording that fits the window can be pushed at once.
+    fn new(rate: NonZeroU32, window: Option<Duration>) -> Self {
+        let rate = f64::from(rate.get());
+        let seconds = window.map_or(INPUT_SECONDS, |w| {
+            (w.as_secs_f64() + 1.0).max(INPUT_SECONDS)
+        });
+        let limit = ((rate * seconds) as usize).max(1);
         Self {
-            samples: VecDeque::with_capacity(limit),
-            limit: limit.max(1),
+            samples: VecDeque::with_capacity(limit.min((rate * INPUT_SECONDS) as usize)),
+            limit,
             first: 0,
         }
     }
@@ -269,7 +280,7 @@ impl ScrollingWaveform {
         Self {
             inner: Arc::new(WaveInner {
                 tag: new_tag("wave"),
-                input: Mutex::new(Input::new(settings.rate)),
+                input: Mutex::new(Input::new(settings.rate, Some(settings.window))),
                 work: Mutex::new(WaveWork {
                     buf: Vec::new(),
                     bins: MinMaxBins::new(bin),
@@ -537,7 +548,7 @@ impl ScrollingSpectrogram {
         Self {
             inner: Arc::new(SpecInner {
                 tag: new_tag("spectrogram"),
-                input: Mutex::new(Input::new(settings.rate)),
+                input: Mutex::new(Input::new(settings.rate, Some(settings.window))),
                 work: Mutex::new(SpecWork {
                     buf: Vec::new(),
                     pending: Vec::with_capacity(settings.n_fft * 4),
@@ -867,7 +878,7 @@ impl LiveSpectrum {
         Self {
             inner: Arc::new(SpectrumInner {
                 tag: new_tag("spectrum"),
-                input: Mutex::new(Input::new(settings.rate)),
+                input: Mutex::new(Input::new(settings.rate, None)),
                 work: Mutex::new(SpectrumWork {
                     buf: Vec::new(),
                     history: VecDeque::with_capacity(settings.n_fft),
@@ -1085,7 +1096,26 @@ struct TrackSettings {
     pitch: Option<(f64, f64)>,
     pitch_frame: usize,
     level_floor: f64,
+    speech: bool,
+    onsets: bool,
     title: Option<String>,
+}
+
+/// Speech regions and onsets found so far, as times in seconds.
+#[derive(Debug, Default)]
+struct Events {
+    regions: VecDeque<(f64, f64)>,
+    /// Start of the speech region still going on.
+    open: Option<f64>,
+    /// The last two seconds of audio, for onset detection.
+    history: VecDeque<f32>,
+    /// Number of the sample at the front of `history`.
+    history_first: u64,
+    /// Samples since onsets were last looked for.
+    since_onsets: usize,
+    onsets: VecDeque<f64>,
+    /// The overlay shapes need sending again.
+    dirty: bool,
 }
 
 struct TrackWork {
@@ -1097,6 +1127,7 @@ struct TrackWork {
     peak: AppendRing,
     pitch: AppendRing,
     frame: Vec<f64>,
+    events: Events,
 }
 
 impl std::fmt::Debug for TrackWork {
@@ -1148,6 +1179,8 @@ impl FeatureTracks {
             pitch: None,
             pitch_frame: (f64::from(rate.get()) * 0.04).round().max(64.0) as usize,
             level_floor: -80.0,
+            speech: false,
+            onsets: false,
             title: None,
         })
     }
@@ -1158,7 +1191,7 @@ impl FeatureTracks {
         Self {
             inner: Arc::new(TrackInner {
                 tag: new_tag("tracks"),
-                input: Mutex::new(Input::new(settings.rate)),
+                input: Mutex::new(Input::new(settings.rate, Some(settings.window))),
                 work: Mutex::new(TrackWork {
                     buf: Vec::new(),
                     block: Vec::with_capacity(settings.hop),
@@ -1168,6 +1201,7 @@ impl FeatureTracks {
                     peak: AppendRing::new(2, capacity),
                     pitch: AppendRing::new(2, capacity),
                     frame: Vec::new(),
+                    events: Events::default(),
                 }),
                 settings,
             }),
@@ -1198,6 +1232,21 @@ impl FeatureTracks {
                 s.pitch_frame = s.pitch_frame.max(needed);
             }
         })
+    }
+
+    /// Shades the regions where `audio_samples`' voice activity detector (energy method,
+    /// one decision per hop) hears sound, across the whole page.
+    #[must_use]
+    pub fn speech(&self) -> Self {
+        self.change(|s| s.speech = true)
+    }
+
+    /// Marks onsets found by `audio_samples`' onset detector, across the whole page. The
+    /// detector runs on the last two seconds of audio twice a second, so marks appear
+    /// up to half a second late.
+    #[must_use]
+    pub fn onsets(&self) -> Self {
+        self.change(|s| s.onsets = true)
     }
 
     /// Shows or hides the RMS and peak tracks.
@@ -1276,6 +1325,97 @@ fn pitch_hz(frame: &VecDeque<f32>, rate: NonZeroU32, range: (f64, f64)) -> f64 {
                 .flatten()
         })
         .unwrap_or(f64::NAN)
+}
+
+/// Whether `block` holds sound, from `audio_samples`' voice activity detector with one
+/// frame the length of the block.
+fn speech_decision(block: &[f32], rate: NonZeroU32) -> bool {
+    let Some(frame) = NonZeroUsize::new(block.len()) else {
+        return false;
+    };
+    let Ok(audio) = AudioSamples::new_mono(ndarray::Array1::from(block.to_vec()), rate) else {
+        return false;
+    };
+    let mut config = VadConfig::energy_only();
+    config.frame_size = frame;
+    config.hop_size = frame;
+    config.pad_end = true;
+    config.min_speech_frames = 1;
+    config.min_silence_frames = 1;
+    config.hangover_frames = NonZeroUsize::MIN;
+    config.smooth_frames = NonZeroUsize::MIN;
+    audio
+        .voice_activity_mask(&config)
+        .is_ok_and(|mask| mask.iter().any(|&v| v))
+}
+
+/// Onset times in seconds from the start of `history`, from `audio_samples`.
+fn onset_times(history: &VecDeque<f32>, rate: NonZeroU32) -> Vec<f64> {
+    let samples: Vec<f32> = history.iter().copied().collect();
+    AudioSamples::new_mono(ndarray::Array1::from(samples), rate)
+        .ok()
+        .and_then(|audio| audio.detect_onsets(&OnsetDetectionConfig::default()).ok())
+        .unwrap_or_default()
+}
+
+impl Events {
+    /// Records the speech decision for the hop from `start` to `end` seconds.
+    fn speech(&mut self, start: f64, end: f64, voiced: bool) {
+        match (self.open, voiced) {
+            (None, true) => {
+                self.open = Some(start);
+                self.regions.push_back((start, end));
+                self.dirty = true;
+            }
+            (Some(_), true) => {
+                if let Some(last) = self.regions.back_mut() {
+                    last.1 = end;
+                    self.dirty = true;
+                }
+            }
+            (Some(_), false) => self.open = None,
+            (None, false) => {}
+        }
+    }
+
+    /// Adds sample `v` for onset detection, and looks for onsets twice a second.
+    fn onset_sample(&mut self, v: f32, rate: NonZeroU32) {
+        let rate_hz = rate.get() as usize;
+        if self.history.len() == 2 * rate_hz {
+            self.history.pop_front();
+            self.history_first += 1;
+        }
+        self.history.push_back(v);
+        self.since_onsets += 1;
+        if self.since_onsets < rate_hz / 2 || self.history.len() < 2 * rate_hz {
+            return;
+        }
+        self.since_onsets = 0;
+        let start = self.history_first as f64 / f64::from(rate.get());
+        let end = start + 2.0;
+        let last = self.onsets.back().copied().unwrap_or(f64::MIN);
+        for t in onset_times(&self.history, rate) {
+            let t = start + t;
+            // Skip onsets already found, and those at the very end, which the next
+            // look sees with the audio after them.
+            if t > last + 0.05 && t < end - 0.1 {
+                self.onsets.push_back(t);
+                self.dirty = true;
+            }
+        }
+    }
+
+    /// Drops what ended before `oldest` seconds.
+    fn prune(&mut self, oldest: f64) {
+        while self.regions.front().is_some_and(|r| r.1 < oldest) {
+            self.regions.pop_front();
+            self.dirty = true;
+        }
+        while self.onsets.front().is_some_and(|&t| t < oldest) {
+            self.onsets.pop_front();
+            self.dirty = true;
+        }
+    }
 }
 
 impl Feed for FeatureTracks {
@@ -1365,6 +1505,7 @@ impl Feed for FeatureTracks {
             peak,
             pitch,
             frame,
+            events,
         } = &mut *work;
         let first = lock(&self.inner.input).take(buf);
         if first != *block_first + block.len() as u64 {
@@ -1377,10 +1518,17 @@ impl Feed for FeatureTracks {
                 history.pop_front();
             }
             history.push_back(v);
+            if s.onsets {
+                events.onset_sample(v, s.rate);
+            }
             if block.len() < s.hop {
                 continue;
             }
             let t = (*block_first + s.hop as u64) as f64 / rate;
+            if s.speech {
+                let start = *block_first as f64 / rate;
+                events.speech(start, t, speech_decision(block, s.rate));
+            }
             if let Some((r, p)) = levels_db(block, s.rate) {
                 rms.push(&[t, r.max(s.level_floor - 20.0)]);
                 peak.push(&[t, p.max(s.level_floor - 20.0)]);
@@ -1403,6 +1551,25 @@ impl Feed for FeatureTracks {
         ] {
             if on && ring.frame(frame) {
                 out.array(name, frame);
+            }
+        }
+        let newest = (*block_first as f64) / rate;
+        events.prune(newest - s.window.as_secs_f64());
+        if events.dirty {
+            events.dirty = false;
+            let tag = &self.inner.tag;
+            if s.speech {
+                let spans: Vec<(f64, f64)> = events.regions.iter().copied().collect();
+                if let Ok(regions) = Regions::new("Sound", spans) {
+                    out.shapes(&format!("{tag}.speech"), region_shapes(&regions));
+                }
+            }
+            if s.onsets {
+                let markers = Markers::onsets(events.onsets.iter().copied().collect());
+                out.shapes(
+                    &format!("{tag}.onsets"),
+                    marker_shapes(&markers, "#444444", 10).0,
+                );
             }
         }
     }
@@ -1444,6 +1611,7 @@ impl Feed for FeatureTracks {
         work.rms.request_full();
         work.peak.request_full();
         work.pitch.request_full();
+        work.events.dirty = true;
     }
 }
 
@@ -1487,7 +1655,7 @@ impl LevelMeter {
                 floor,
                 title,
                 tag: new_tag("meter"),
-                input: Mutex::new(Input::new(rate)),
+                input: Mutex::new(Input::new(rate, None)),
                 work: Mutex::new(MeterWork {
                     buf: Vec::new(),
                     latest: Latest::default(),
@@ -1645,7 +1813,7 @@ mod tests {
 
     #[test]
     fn input_drops_the_oldest_when_full() {
-        let mut input = Input::new(sample_rate!(10));
+        let mut input = Input::new(sample_rate!(10), None);
         for i in 0..100 {
             input.push(i as f32);
         }
@@ -1725,6 +1893,52 @@ mod tests {
             129,
             "fewer bins than rows: one bin a row"
         );
+    }
+
+    #[test]
+    fn speech_regions_open_extend_and_close() {
+        let mut events = Events::default();
+        events.speech(0.0, 0.02, false);
+        events.speech(0.02, 0.04, true);
+        events.speech(0.04, 0.06, true);
+        events.speech(0.06, 0.08, false);
+        events.speech(0.08, 0.10, true);
+        assert_eq!(events.regions, VecDeque::from([(0.02, 0.06), (0.08, 0.10)]));
+        events.prune(0.07);
+        assert_eq!(events.regions, VecDeque::from([(0.08, 0.10)]));
+    }
+
+    #[test]
+    fn the_detector_hears_a_tone_and_not_silence() {
+        let rate = sample_rate!(16000);
+        let tone: Vec<f32> = (0..320).map(|i| 0.5 * (i as f32 * 0.2).sin()).collect();
+        assert!(speech_decision(&tone, rate));
+        assert!(!speech_decision(&[0.0; 320], rate));
+    }
+
+    #[test]
+    fn onsets_of_clicks_are_found_once() {
+        let rate = sample_rate!(8000);
+        let mut events = Events::default();
+        // Four seconds with a burst of noise every half second.
+        let mut noise: u32 = 1;
+        for i in 0..32_000 {
+            let in_burst = i % 4_000 < 400;
+            noise ^= noise << 13;
+            noise ^= noise >> 17;
+            noise ^= noise << 5;
+            let v = if in_burst {
+                (noise as f32 / u32::MAX as f32) - 0.5
+            } else {
+                0.0
+            };
+            events.onset_sample(v, rate);
+        }
+        let onsets: Vec<f64> = events.onsets.iter().copied().collect();
+        assert!(onsets.len() >= 3, "{onsets:?}");
+        for pair in onsets.windows(2) {
+            assert!(pair[1] - pair[0] > 0.3, "duplicates in {onsets:?}");
+        }
     }
 
     #[test]

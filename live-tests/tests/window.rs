@@ -32,6 +32,11 @@ use serde_json::Value;
 
 const WAIT: Duration = Duration::from_secs(30);
 
+/// WebDriver key codes: real key presses on a focused element.
+const HOME: &str = "\u{E011}";
+const END: &str = "\u{E010}";
+const RIGHT: &str = "\u{E014}";
+
 /// Opens a harness window on the live page and attaches `builder` to its channel.
 fn open(builder: LivePlotBuilder, width: u32, height: u32) -> (Window, LivePlot) {
     let mut options = ViewerOptions::inline_html(LivePlot::page("Live test"));
@@ -123,7 +128,8 @@ fn waveform_and_spectrogram_scroll() {
             WAIT,
         )
         .expect("waveform points arrive");
-    std::thread::sleep(Duration::from_millis(1500));
+    // Past the 3 s window, so the axis is scrolling.
+    std::thread::sleep(Duration::from_millis(3500));
     let first = shot(&window, "live_scroll_1");
     let end_1 = eval_f64(
         &window,
@@ -148,12 +154,12 @@ fn waveform_and_spectrogram_scroll() {
     feeder.join().expect("feeder");
     assert_ne!(first, second, "the plot changed between the screenshots");
     assert!(
-        end_2 > end_1 + 1.0,
-        "the time axis scrolled: {end_1} -> {end_2}"
+        (1.5..2.6).contains(&(end_2 - end_1)),
+        "the time axis scrolled with real time: {end_1} -> {end_2}"
     );
     assert!(columns > 50.0, "{columns} spectrogram columns");
-    // Bounded by the window: 3 s of 256-sample hops is 188 columns, plus slack.
-    assert!(columns <= 190.0, "{columns} spectrogram columns");
+    // Bounded by the window: 3 s of 512-sample hops is 94 columns, plus slack.
+    assert!(columns <= 100.0, "{columns} spectrogram columns");
     assert!(points <= 2.0 * 1502.0, "{points} waveform points");
     live.close();
 }
@@ -188,6 +194,14 @@ fn controls_round_trip() {
             WAIT,
         )
         .expect("controls drawn");
+    // The plot fits beside the controls once it has been resized to its element.
+    window
+        .wait_for(
+            "(p => p._fullLayout && Math.abs(p._fullLayout.width - p.clientWidth) < 2)\
+             (document.getElementById('plot'))",
+            WAIT,
+        )
+        .expect("the plot fits its element");
     shot(&window, "live_controls");
 
     let until = |what: &str, check: &dyn Fn() -> bool| {
@@ -201,13 +215,24 @@ fn controls_round_trip() {
         }
     };
 
-    // The log slider runs from position 0 to 1000; typing sets the position.
-    window.type_text("#control-cutoff", "0").expect("type");
+    // Key presses on the focused sliders, as a keyboard user moves them.
+    window.type_text("#control-cutoff", HOME).expect("keys");
     until("cutoff at its minimum", &|| {
         controls.get::<f64>("cutoff") == Some(100.0)
     });
-    window.type_text("#control-gain", "7.3").expect("type");
-    until("gain on a step", &|| {
+    window.type_text("#control-cutoff", END).expect("keys");
+    until("cutoff at its maximum", &|| {
+        controls.get::<f64>("cutoff") == Some(8_000.0)
+    });
+    window.type_text("#control-gain", HOME).expect("keys");
+    until("gain at its minimum", &|| {
+        controls.get::<f64>("gain") == Some(-12.0)
+    });
+    // 39 steps of 0.5 dB up from -12 dB.
+    window
+        .type_text("#control-gain", &RIGHT.repeat(39))
+        .expect("keys");
+    until("gain 39 steps up", &|| {
         controls.get::<f64>("gain") == Some(7.5)
     });
     window.click("#control-bypass").expect("click");
@@ -318,8 +343,8 @@ fn lowering_the_cutoff_removes_the_high_band() {
     std::thread::sleep(Duration::from_millis(1500));
     let open_band = latest();
     shot(&window, "live_filter_open");
-    // Drag the cutoff to its minimum with a real input event on the slider.
-    window.type_text("#control-cutoff", "0").expect("type");
+    // Move the cutoff to its minimum with a key press on the slider.
+    window.type_text("#control-cutoff", HOME).expect("keys");
     let start = Instant::now();
     while controls.get::<f64>("cutoff") != Some(50.0) {
         assert!(
