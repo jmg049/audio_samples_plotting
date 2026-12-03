@@ -1,5 +1,6 @@
 //! Lissajous plots (stereo X-Y plots, vectorscopes): the left channel across,
-//! the right channel up, drawn as a line from sample to sample.
+//! the right channel up, drawn as a line from sample to sample. When the signal
+//! has more samples than `max_points`, every n-th sample is drawn as a dot.
 //!
 //! Identical channels give a diagonal line from bottom left to top right;
 //! opposite channels give the other diagonal; unrelated channels fill the square.
@@ -32,7 +33,8 @@ pub struct LissajousParams {
     /// Title, axis labels, fonts, legend and grid.
     pub plot_params: PlotParams,
     /// The most points to draw. Longer signals use every n-th sample, spread
-    /// over the whole signal. Default 20 000; `None` draws every sample.
+    /// over the whole signal, drawn as dots. Default 50 000; `None` draws
+    /// every sample.
     pub max_points: Option<usize>,
 }
 
@@ -40,7 +42,7 @@ impl Default for LissajousParams {
     fn default() -> Self {
         Self {
             plot_params: PlotParams::default(),
-            max_points: Some(20_000),
+            max_points: Some(50_000),
         }
     }
 }
@@ -100,16 +102,24 @@ pub(crate) fn create<T: StandardSample>(
         * 1.05;
 
     let mut figure = Figure::new();
-    figure.add_trace(json!({
+    let mut trace = json!({
         "type": "scatter",
-        "mode": "lines",
         "name": "Left against right",
         "x": left,
         "y": right,
-        "line": {"color": PALETTE[0], "width": 1},
-        "opacity": 0.7,
         "meta": {"role": "plot"},
-    }));
+    });
+    if stride == 1 {
+        trace["mode"] = json!("lines");
+        trace["line"] = json!({"color": PALETTE[0], "width": 1});
+        trace["opacity"] = json!(0.7);
+    } else {
+        // A line between samples that are not neighbours would draw strokes
+        // the signal never makes, so skipped samples give dots instead.
+        trace["mode"] = json!("markers");
+        trace["marker"] = json!({"color": PALETTE[0], "size": 2, "opacity": 0.4});
+    }
+    figure.add_trace(trace);
     // Guides: the diagonals for identical and opposite channels.
     for (name, sign) in [("L = R", 1.0), ("L = -R", -1.0)] {
         figure.add_shape(json!({
