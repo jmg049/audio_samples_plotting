@@ -152,3 +152,41 @@ pub trait TapExt: AudioStream + Sized {
 }
 
 impl<S: AudioStream> TapExt for S {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use audio_samples::nzu;
+    use audio_samples_streaming::Generator;
+    use std::time::Duration;
+
+    #[test]
+    fn a_tap_pushes_every_chunk_to_its_views() {
+        let format = AudioFormat::new(8_000, 1).unwrap();
+        let wave = ScrollingWaveform::new(format.sample_rate, Duration::from_secs(1)).title("In");
+        let spec = ScrollingSpectrogram::new(format.sample_rate, Duration::from_secs(1));
+        let mut source = Generator::<f32, _>::sine(format, 440.0, 0.5)
+            .tap(&wave)
+            .unwrap()
+            .tap(&spec)
+            .unwrap();
+        let mut chunk = source.buffer(nzu!(256));
+        for _ in 0..4 {
+            source.fill_chunk(&mut chunk).unwrap();
+        }
+        assert_eq!(wave.waiting_samples(), 1024);
+        assert_eq!(spec.waiting_samples(), 1024);
+    }
+
+    #[test]
+    fn a_view_for_another_rate_cannot_tap() {
+        let format = AudioFormat::new(8_000, 1).unwrap();
+        let wave =
+            ScrollingWaveform::new(audio_samples::sample_rate!(16000), Duration::from_secs(1));
+        assert!(
+            Generator::<f32, _>::sine(format, 440.0, 0.5)
+                .tap(&wave)
+                .is_err()
+        );
+    }
+}

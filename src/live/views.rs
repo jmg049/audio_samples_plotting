@@ -382,6 +382,14 @@ impl Feed for ScrollingWaveform {
         hit
     }
 
+    fn ack(&self, name: &str, seq: u64) -> bool {
+        let hit = name == self.inner.tag;
+        if hit {
+            lock(&self.inner.work).ring.ack(seq);
+        }
+        hit
+    }
+
     fn reset(&self) {
         lock(&self.inner.work).ring.request_full();
     }
@@ -411,6 +419,13 @@ impl ScrollingWaveform {
 
 impl LiveView for ScrollingWaveform {}
 
+#[cfg(test)]
+impl ScrollingWaveform {
+    pub(crate) fn waiting_samples(&self) -> usize {
+        lock(&self.inner.input).samples.len()
+    }
+}
+
 // ------------------------------------------------------------- spectrogram
 
 #[derive(Debug, Clone)]
@@ -420,13 +435,15 @@ struct SpecSettings {
     n_fft: usize,
     hop: usize,
     max_frequency: Option<f64>,
+    max_rows: usize,
     db_range: (f64, f64),
     colorscale: String,
     title: Option<String>,
 }
 
 impl SpecSettings {
-    fn rows(&self) -> usize {
+    /// FFT bins shown, up to the highest frequency.
+    fn bins(&self) -> usize {
         let bins = self.n_fft / 2 + 1;
         match self.max_frequency {
             Some(f) => {
@@ -435,6 +452,21 @@ impl SpecSettings {
             }
             None => bins,
         }
+    }
+
+    /// The rows of the heatmap as ranges of FFT bins: one bin each, or bands of
+    /// neighbouring bins when there are more bins than `max_rows`.
+    fn bands(&self) -> Vec<(usize, usize)> {
+        let bins = self.bins();
+        let rows = bins.min(self.max_rows.max(2));
+        (0..rows)
+            .map(|r| {
+                (
+                    r * bins / rows,
+                    ((r + 1) * bins / rows).max(r * bins / rows + 1),
+                )
+            })
+            .collect()
     }
 }
 
@@ -459,6 +491,7 @@ impl std::fmt::Debug for SpecWork {
 #[derive(Debug)]
 struct SpecInner {
     settings: SpecSettings,
+    bands: Vec<(usize, usize)>,
     tag: String,
     input: Mutex<Input>,
     work: Mutex<SpecWork>,
@@ -467,10 +500,12 @@ struct SpecInner {
 /// A spectrogram that scrolls: the last `window` of audio, newest at the right, in dB.
 ///
 /// Each FFT frame becomes one column. Only new columns go to the page, which appends them
-/// to the heatmap, so the cost per frame does not grow with the window.
+/// to the heatmap, so the data sent per frame does not grow with the window. The page's
+/// drawing cost grows with the number of cells, columns times rows: at most 256 rows
+/// ([`max_rows`](Self::max_rows)), where neighbouring FFT bins are averaged into bands.
 ///
 /// The level is in dB relative to a full-scale sine, so a sine of amplitude 1 peaks near
-/// 0 dB. Default FFT size 1024 with a hop of 256 samples and a Hann window; colours from
+/// 0 dB. Default FFT size 1024 with a hop of 512 samples and a Hann window; colours from
 /// -90 to 0 dB.
 #[derive(Debug, Clone)]
 pub struct ScrollingSpectrogram {
@@ -485,8 +520,9 @@ impl ScrollingSpectrogram {
             rate,
             window: check_duration(window),
             n_fft: 1024,
-            hop: 256,
+            hop: 512,
             max_frequency: None,
+            max_rows: 256,
             db_range: (-90.0, 0.0),
             colorscale: "Viridis".to_owned(),
             title: None,
@@ -494,7 +530,8 @@ impl ScrollingSpectrogram {
     }
 
     fn with(settings: SpecSettings) -> Self {
-        let rows = settings.rows();
+        let bands = settings.bands();
+        let rows = bands.len();
         let hop_seconds = settings.hop as f64 / f64::from(settings.rate.get());
         let columns = (settings.window.as_secs_f64() / hop_seconds).ceil() as usize + 2;
         Self {
@@ -511,6 +548,7 @@ impl ScrollingSpectrogram {
                     ring: AppendRing::new(rows + 1, columns),
                     out: Vec::new(),
                 }),
+                bands,
                 settings,
             }),
         }
@@ -530,6 +568,13 @@ impl ScrollingSpectrogram {
             s.n_fft = n_fft.clamp(64, 16_384);
             s.hop = hop.clamp(1, s.n_fft);
         })
+    }
+
+    /// Sets the most heatmap rows, from 2 to 4096. Default 256. With more FFT bins than
+    /// rows, neighbouring bins are averaged into bands.
+    #[must_use]
+    pub fn max_rows(&self, rows: usize) -> Self {
+        self.change(|s| s.max_rows = rows.clamp(2, 4096))
     }
 
     /// Shows frequencies up to `hz` only.
@@ -584,21 +629,45 @@ impl ScrollingSpectrogram {
     }
 }
 
-/// The power spectrum of `frame` in dB relative to a full-scale sine, `rows` values.
-fn spectrum_db(planner: &mut FftPlanner, frame: &[f64], rows: usize, out: &mut Vec<f64>) -> bool {
-    let Some(samples) = NonEmptySlice::new(frame) else {
-        return false;
-    };
-    let Some(n_fft) = NonZeroUsize::new(frame.len()) else {
-        return false;
-    };
-    let Ok(power) = planner.power_spectrum(samples, n_fft, Some(WindowType::Hanning)) else {
-        return false;
-    };
+/// The power spectrum of `frame` with a Hann window, scaled so a sine of amplitude 1 has
+/// power 1 at its bin, or `None` if the FFT fails.
+fn scaled_power(planner: &mut FftPlanner, frame: &[f64]) -> Option<Vec<f64>> {
+    let samples = NonEmptySlice::new(frame)?;
+    let n_fft = NonZeroUsize::new(frame.len())?;
+    let power = planner
+        .power_spectrum(samples, n_fft, Some(WindowType::Hanning))
+        .ok()?;
     // A Hann window sums to n/2, so a sine of amplitude 1 has |X| = n/4 at its bin.
     let reference = (frame.len() as f64 / 4.0).powi(2);
+    Some(power.iter().map(|p| p / reference).collect())
+}
+
+/// The power spectrum of `frame` in dB relative to a full-scale sine, `rows` values.
+fn spectrum_db(planner: &mut FftPlanner, frame: &[f64], rows: usize, out: &mut Vec<f64>) -> bool {
+    let Some(power) = scaled_power(planner, frame) else {
+        return false;
+    };
     out.clear();
-    out.extend(power.iter().take(rows).map(|p| power_db(p / reference)));
+    out.extend(power.iter().take(rows).map(|&p| power_db(p)));
+    true
+}
+
+/// The mean power of each band of bins of `frame`, in dB relative to a full-scale sine.
+fn bands_db(
+    planner: &mut FftPlanner,
+    frame: &[f64],
+    bands: &[(usize, usize)],
+    out: &mut Vec<f64>,
+) -> bool {
+    let Some(power) = scaled_power(planner, frame) else {
+        return false;
+    };
+    out.clear();
+    for &(start, end) in bands {
+        let band = power.get(start..end.min(power.len())).unwrap_or(&[]);
+        let mean = band.iter().sum::<f64>() / band.len().max(1) as f64;
+        out.push(power_db(mean));
+    }
     true
 }
 
@@ -606,7 +675,13 @@ impl Feed for ScrollingSpectrogram {
     fn part(&self) -> Value {
         let s = &self.inner.settings;
         let step = f64::from(s.rate.get()) / s.n_fft as f64;
-        let freqs: Vec<f64> = (0..s.rows()).map(|k| k as f64 * step).collect();
+        // Each row at the centre frequency of its band.
+        let freqs: Vec<f64> = self
+            .inner
+            .bands
+            .iter()
+            .map(|&(start, end)| (start + end - 1) as f64 / 2.0 * step)
+            .collect();
         let mut figure = Figure::new();
         figure.add_trace(json!({
             "type": "heatmap",
@@ -661,6 +736,14 @@ impl Feed for ScrollingSpectrogram {
         hit
     }
 
+    fn ack(&self, name: &str, seq: u64) -> bool {
+        let hit = name == self.inner.tag;
+        if hit {
+            lock(&self.inner.work).ring.ack(seq);
+        }
+        hit
+    }
+
     fn reset(&self) {
         lock(&self.inner.work).ring.request_full();
     }
@@ -671,7 +754,7 @@ impl ScrollingSpectrogram {
     fn analyse(&self) {
         let s = &self.inner.settings;
         let rate = f64::from(s.rate.get());
-        let rows = s.rows();
+        let bands = &self.inner.bands;
         let mut work = lock(&self.inner.work);
         let SpecWork {
             buf,
@@ -697,7 +780,7 @@ impl ScrollingSpectrogram {
             }
             let centre = (*pending_first + (start + s.n_fft / 2) as u64) as f64 / rate;
             let mut column = std::mem::take(item);
-            if spectrum_db(planner, frame, rows, &mut column) {
+            if bands_db(planner, frame, bands, &mut column) {
                 column.insert(0, centre);
                 ring.push(&column);
             }
@@ -710,6 +793,13 @@ impl ScrollingSpectrogram {
 }
 
 impl LiveView for ScrollingSpectrogram {}
+
+#[cfg(test)]
+impl ScrollingSpectrogram {
+    pub(crate) fn waiting_samples(&self) -> usize {
+        lock(&self.inner.input).samples.len()
+    }
+}
 
 // ---------------------------------------------------------------- spectrum
 
@@ -970,6 +1060,10 @@ impl Feed for LiveSpectrum {
             lock(&self.inner.work).latest.request_full();
         }
         hit
+    }
+
+    fn ack(&self, name: &str, _seq: u64) -> bool {
+        name == self.inner.tag
     }
 
     fn reset(&self) {
@@ -1329,6 +1423,22 @@ impl Feed for FeatureTracks {
         true
     }
 
+    fn ack(&self, name: &str, seq: u64) -> bool {
+        let [rms, peak, pitch] = self.names();
+        let mut work = lock(&self.inner.work);
+        let ring = if name == rms {
+            &mut work.rms
+        } else if name == peak {
+            &mut work.peak
+        } else if name == pitch {
+            &mut work.pitch
+        } else {
+            return false;
+        };
+        ring.ack(seq);
+        true
+    }
+
     fn reset(&self) {
         let mut work = lock(&self.inner.work);
         work.rms.request_full();
@@ -1483,6 +1593,10 @@ impl Feed for LevelMeter {
         hit
     }
 
+    fn ack(&self, name: &str, _seq: u64) -> bool {
+        name == self.inner.tag
+    }
+
     fn reset(&self) {
         lock(&self.inner.work).latest.request_full();
     }
@@ -1587,9 +1701,30 @@ mod tests {
         spec.analyse();
         let work = lock(&spec.inner.work);
         assert_eq!(work.ring.len(), 10);
-        assert_eq!(work.ring.width(), 257 + 1);
+        // 257 bins in at most 256 rows.
+        assert_eq!(work.ring.width(), 256 + 1);
         // Left over: what the next frame needs beyond the samples already used.
         assert_eq!(work.pending.len(), 512 - 128);
+    }
+
+    #[test]
+    fn bands_cover_every_bin_once() {
+        let rate = sample_rate!(44100);
+        let spec = ScrollingSpectrogram::new(rate, Duration::from_secs(1)).fft(4096, 2048);
+        let bands = &spec.inner.bands;
+        assert_eq!(bands.len(), 256);
+        assert_eq!(bands[0].0, 0);
+        assert_eq!(bands.last().unwrap().1, 2049);
+        for pair in bands.windows(2) {
+            assert_eq!(pair[0].1, pair[1].0);
+            assert!(pair[0].0 < pair[0].1);
+        }
+        let few = ScrollingSpectrogram::new(rate, Duration::from_secs(1)).fft(256, 128);
+        assert_eq!(
+            few.inner.bands.len(),
+            129,
+            "fewer bins than rows: one bin a row"
+        );
     }
 
     #[test]

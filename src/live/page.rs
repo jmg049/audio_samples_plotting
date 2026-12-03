@@ -61,12 +61,14 @@ const SCRIPT: &str = r#"
   const plot = document.getElementById("plot");
   const controlsEl = document.getElementById("controls");
   const live = window.__live = {
-    figures: 0, frames: 0, applied: 0, resyncs: 0, overflows: 0, controlsSent: 0,
+    figures: 0, frames: 0, applied: 0, resyncs: 0, acks: 0, overflows: 0, controlsSent: 0,
+    errors: 0, maxDrawMs: 0, newest: {},
     draws: 0, lastDrawMs: 0, delayMs: 0,
   };
   const QUEUE_LIMIT = 64;
   let queue = [];
   let drawn = false;
+  let config = {};
   const streams = {};
   let scheduled = false;
 
@@ -77,11 +79,25 @@ const SCRIPT: &str = r#"
     setTimeout(flush, 100);
   }
 
+  // Asks for a full copy of a stream; again after half a second if none came, since a
+  // newer frame may have replaced the full copy in the channel.
   function resync(s) {
-    if (s.waiting) return;
+    const now = performance.now();
+    if (s.waiting && now - s.waitingSince < 500) return;
     s.waiting = true;
+    s.waitingSince = now;
     live.resyncs++;
     htmlview.send({ op: "resync", name: s.spec.name }).catch(() => {});
+  }
+
+  // Tells Rust how far the page has got with a stream, at most ten times a second, so
+  // each frame carries everything since then.
+  function ack(s, force) {
+    const now = performance.now();
+    if (!force && now - s.ackedAt < 100) return;
+    s.ackedAt = now;
+    live.acks++;
+    htmlview.send({ op: "ack", name: s.spec.name, seq: s.expected }).catch(() => {});
   }
 
   htmlview.onMessage(m => { queue.push({ m }); trim(); schedule(); });
@@ -116,6 +132,21 @@ const SCRIPT: &str = r#"
 
   function axisKey(id) { return (id || "x").replace(/^x/, "xaxis"); }
 
+  // Runs `f`, and reports an error to Rust instead of letting it stop the draw. At most
+  // ten reports a second.
+  let reportedAt = 0;
+  function guard(what, f) {
+    try { return f(); } catch (e) {
+      live.errors++;
+      const now = performance.now();
+      if (now - reportedAt > 100) {
+        reportedAt = now;
+        htmlview.send({ op: "error", message: what + ": " + (e && e.message ? e.message : String(e)) })
+          .catch(() => {});
+      }
+    }
+  }
+
   function busyWait(ms) { const end = performance.now() + ms; while (performance.now() < end) {} }
 
   function flush() {
@@ -133,25 +164,33 @@ const SCRIPT: &str = r#"
         draw(batch, relayout);
         batch = new Map();
         relayout = {};
-        message(item.m);
+        guard("message " + item.m.op, () => message(item.m));
       } else {
-        frame(batch, relayout, item.name, item.a);
+        guard("frame " + item.name, () => frame(batch, relayout, item.name, item.a));
       }
     }
     draw(batch, relayout);
     live.lastDrawMs = performance.now() - started;
+    live.maxDrawMs = Math.max(live.maxDrawMs, live.lastDrawMs);
   }
+
+  // Once a second the page tells Rust how it is keeping up.
+  setInterval(() => {
+    htmlview.send({ op: "page_stats", stats: live }).catch(() => {});
+    live.maxDrawMs = 0;
+  }, 1000);
 
   function message(m) {
     switch (m.op) {
       case "figure":
-        Plotly.react(plot, m.figure.data, m.figure.layout, m.figure.config);
+        config = m.figure.config || {};
+        Plotly.react(plot, m.figure.data, m.figure.layout, config);
         drawn = true;
         live.figures++;
         for (const s of Object.values(streams)) { s.expected = null; s.waiting = false; }
         break;
       case "stream":
-        streams[m.name] = { spec: m, expected: null, waiting: false };
+        streams[m.name] = { spec: m, expected: null, waiting: false, waitingSince: 0, ackedAt: 0 };
         break;
       case "relayout":
         if (drawn) Plotly.relayout(plot, m.update);
@@ -200,12 +239,12 @@ const SCRIPT: &str = r#"
       b.full = { x: [], y: [], z: [] };
       b.x = b.full.x; b.y = b.full.y; b.z = b.full.z;
     } else {
-      if (s.waiting) return;
       if (s.expected === null || seq > s.expected) { resync(s); return; }
       skip = s.expected - seq;
-      if (skip >= count) return;
+      if (skip >= count) { ack(s, false); return; }
     }
     s.expected = seq + count;
+    ack(s, replace);
     for (let i = skip; i < count; i++) {
       const o = 2 + i * w;
       if (spec.kind === "track") {
@@ -216,6 +255,9 @@ const SCRIPT: &str = r#"
         b.x.push(a[o]); b.z.push(Array.from(a.subarray(o + 1, o + w)));
       }
     }
+    if (count > 0) {
+      live.newest[name] = a[2 + (count - 1) * w + (spec.kind === "wave" ? 2 : 0)];
+    }
     if (spec.follow && count > 0) {
       const last = a[2 + (count - 1) * w + (spec.kind === "wave" ? 2 : 0)];
       const trace = plot.data[index];
@@ -224,36 +266,57 @@ const SCRIPT: &str = r#"
     }
   }
 
-  // Applies a batch with as few redraws as possible: replacements first, then one
-  // extendTraces for line traces, one for heatmaps, then one relayout.
+  // Appends `add` to `list` in place and drops from the front past `max` items.
+  function append(list, add, max) {
+    for (let i = 0; i < add.length; i++) list.push(add[i]);
+    if (list.length > max) list.splice(0, list.length - max);
+  }
+
+  // Sets a dotted layout key such as "xaxis2.range" on the layout object.
+  function setPath(layout, key, value) {
+    const parts = key.split(".");
+    let o = layout;
+    for (let i = 0; i < parts.length - 1; i++) {
+      if (typeof o[parts[i]] !== "object" || o[parts[i]] === null) o[parts[i]] = {};
+      o = o[parts[i]];
+    }
+    o[parts[parts.length - 1]] = value;
+  }
+
+  // Applies a batch with one redraw: the trace arrays and axis ranges change in place,
+  // then a single Plotly.react draws them. Data and scrolling stay in step.
   function draw(batch, relayout) {
     if (!drawn) return;
-    const lines = { x: [], y: [], idx: [], max: [] };
-    const heat = { x: [], z: [], idx: [], max: [] };
+    const keys = Object.keys(relayout);
+    if (batch.size === 0 && keys.length === 0) return;
     for (const b of batch.values()) {
+      const trace = plot.data[b.index];
+      if (!trace) continue;
+      const max = b.spec.max_points;
       if (b.full) {
-        const update = {};
         for (const k of Object.keys(b.full)) {
-          if (b.spec.kind === "columns" ? k !== "y" : k !== "z") update[k] = [b.full[k]];
+          if (b.spec.kind === "columns" ? k !== "y" : k !== "z") trace[k] = b.full[k];
         }
-        Plotly.restyle(plot, update, [b.index]);
         continue;
       }
       if (b.x.length === 0) continue;
+      if (!Array.isArray(trace.x)) trace.x = Array.from(trace.x || []);
+      append(trace.x, b.x, max);
       if (b.spec.kind === "columns") {
-        heat.x.push(b.x); heat.z.push(b.z); heat.idx.push(b.index); heat.max.push(b.spec.max_points);
+        if (!Array.isArray(trace.z)) trace.z = Array.from(trace.z || []);
+        append(trace.z, b.z, max);
       } else {
-        lines.x.push(b.x); lines.y.push(b.y); lines.idx.push(b.index); lines.max.push(b.spec.max_points);
+        if (!Array.isArray(trace.y)) trace.y = Array.from(trace.y || []);
+        append(trace.y, b.y, max);
       }
     }
-    if (lines.idx.length) {
-      Plotly.extendTraces(plot, { x: lines.x, y: lines.y }, lines.idx, { x: lines.max, y: lines.max });
+    for (const k of keys) {
+      setPath(plot.layout, k, relayout[k]);
+      if (k.endsWith(".range")) setPath(plot.layout, k.replace(/\.range$/, ".autorange"), false);
     }
-    if (heat.idx.length) {
-      Plotly.extendTraces(plot, { x: heat.x, z: heat.z }, heat.idx, { x: heat.max, z: heat.max });
-    }
-    if (Object.keys(relayout).length) Plotly.relayout(plot, relayout);
-    if (batch.size || Object.keys(relayout).length) live.draws++;
+    plot.layout.datarevision = (plot.layout.datarevision || 0) + 1;
+    guard("draw", () => Plotly.react(plot, plot.data, plot.layout, config));
+    live.draws++;
   }
 
   // Controls. Each sends its value when it changes, at most one message in flight per

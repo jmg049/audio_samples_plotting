@@ -69,10 +69,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .title("Output")
         .color("#d62728");
     let input_spec = ScrollingSpectrogram::new(rate, window)
-        .fft(1024, 256)
+        .fft(1024, 512)
         .title("Input spectrogram");
     let output_spec = ScrollingSpectrogram::new(rate, window)
-        .fft(1024, 256)
+        .fft(1024, 512)
         .title("Output spectrogram");
     let spectrum = LiveSpectrum::new(rate).title("Output spectrum");
 
@@ -118,6 +118,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         stats.resyncs,
         chain.high_band_db()
     );
+    if std::env::var_os("LIVE_DEBUG").is_some() {
+        println!("page: {}", live.page_stats());
+    }
+    for error in live.page_errors() {
+        println!("page error: {error}");
+    }
     live.close();
     Ok(())
 }

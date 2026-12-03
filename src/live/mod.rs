@@ -139,6 +139,9 @@ mod sealed {
         fn update(&self, out: &mut Outbox<'_>);
         /// The page asked for stream `name` in full. Returns whether it was this view's.
         fn resync(&self, name: &str) -> bool;
+        /// The page has the items of stream `name` before number `seq`. Returns whether
+        /// it was this view's.
+        fn ack(&self, name: &str, seq: u64) -> bool;
         /// The page has a new figure: the next frames must send everything.
         fn reset(&self);
     }
@@ -184,8 +187,13 @@ struct Pending {
     overlays: Overlays,
 }
 
+/// Page errors kept for [`LivePlot::page_errors`].
+const ERROR_LIMIT: usize = 16;
+
 struct Shared {
     channel: Channel,
+    errors: Mutex<std::collections::VecDeque<String>>,
+    page_stats: Mutex<Value>,
     controls: Controls,
     views: Vec<Arc<dyn sealed::Feed>>,
     pending: Mutex<Pending>,
@@ -363,6 +371,8 @@ impl LivePlotBuilder {
             .collect();
         let shared = Arc::new(Shared {
             channel,
+            errors: Mutex::new(std::collections::VecDeque::new()),
+            page_stats: Mutex::new(Value::Null),
             controls: self.controls.clone(),
             views,
             pending: Mutex::new(Pending {
@@ -472,6 +482,22 @@ impl LivePlot {
             messages: c.messages.load(Ordering::Relaxed),
             figures: c.figures.load(Ordering::Relaxed),
         }
+    }
+
+    /// The last errors the page reported while drawing, oldest first, at most 16. An
+    /// error stops only the update that caused it; the page carries on.
+    #[must_use]
+    pub fn page_errors(&self) -> Vec<String> {
+        lock(&self.shared.errors).iter().cloned().collect()
+    }
+
+    /// What the page last reported about itself, once a second: counters of frames
+    /// received and applied, resync requests, the slowest draw of the last second in
+    /// milliseconds (`maxDrawMs`), and the newest time each stream has drawn (`newest`).
+    /// `null` until the first report. For monitoring and tests; the fields may change.
+    #[must_use]
+    pub fn page_stats(&self) -> Value {
+        lock(&self.shared.page_stats).clone()
     }
 
     fn pending(&self) -> std::sync::MutexGuard<'_, Pending> {
@@ -774,6 +800,35 @@ fn tick(shared: &Shared, hellos: &mut u32, frame: &mut Vec<f64>) -> Result<(), C
                     for (trace, ring) in &mut p.extends {
                         if name == format!("trace{trace}.extend") {
                             ring.request_full();
+                        }
+                    }
+                }
+            }
+            Some("page_stats") => {
+                *lock(&shared.page_stats) = message["stats"].clone();
+            }
+            Some("error") => {
+                let text = message["message"].as_str().unwrap_or("unknown error");
+                let mut errors = lock(&shared.errors);
+                if errors.len() == ERROR_LIMIT {
+                    errors.pop_front();
+                }
+                // The page's text is kept short: it is not trusted.
+                errors.push_back(text.chars().take(500).collect());
+            }
+            Some("ack") => {
+                let name = message["name"].as_str().unwrap_or("");
+                // Item numbers from the page are clamped by the ring; junk reads as 0.
+                let seq = message["seq"]
+                    .as_f64()
+                    .filter(|v| v.is_finite() && *v >= 0.0);
+                if let Some(seq) = seq.map(|v| v as u64) {
+                    if !shared.views.iter().any(|v| v.ack(name, seq)) {
+                        let mut p = lock(&shared.pending);
+                        for (trace, ring) in &mut p.extends {
+                            if name == format!("trace{trace}.extend") {
+                                ring.ack(seq);
+                            }
                         }
                     }
                 }
