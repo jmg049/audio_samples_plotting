@@ -23,7 +23,7 @@
 //! # Ok::<(), audio_samples::AudioSampleError>(())
 //! ```
 //!
-//! Spectrograms take the overlays of [`TimeOverlays`](crate::TimeOverlays).
+//! Spectrograms take the overlays of [`TimeOverlays`].
 
 use serde_json::json;
 use spectrograms::{GammatoneParams, LogHzParams, LogParams, MelParams, SpectrogramParams};
@@ -47,7 +47,7 @@ const DEFAULT_FREQ_PADDING: f64 = 0.4;
 /// [`AudioPlotting::plot_spectrogram`](crate::AudioPlotting::plot_spectrogram).
 ///
 /// Output it with [`PlotUtils`](crate::PlotUtils) and draw on it with
-/// [`TimeOverlays`](crate::TimeOverlays). Overlay frequencies are given in Hz
+/// [`TimeOverlays`]. Overlay frequencies are given in Hz
 /// and converted to the axis unit.
 #[derive(Debug, Clone)]
 pub struct SpectrogramPlot {

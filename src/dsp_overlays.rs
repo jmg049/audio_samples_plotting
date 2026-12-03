@@ -262,7 +262,7 @@ where
 /// - `time_points` are the center times of each window in seconds
 /// - `centroid_values` are the spectral centroid frequencies in Hz
 ///
-/// Each window is analysed with [`AudioStatistics::spectral_centroid`](audio_samples::operations::traits::AudioStatistics::spectral_centroid)
+/// Each window is analysed with [`AudioStatistics::spectral_centroid`]
 /// (a single rectangular-window FFT per frame, power-weighted). Silent (zero-energy)
 /// frames yield 0 Hz and are plotted, not skipped; only frames for which the call returns
 /// an error are skipped.
@@ -320,7 +320,7 @@ where
 /// - `time_points` are the center times of each window in seconds
 /// - `rolloff_values` are the rolloff frequencies in Hz
 ///
-/// Each window is analysed with [`AudioStatistics::spectral_rolloff`](audio_samples::operations::traits::AudioStatistics::spectral_rolloff)
+/// Each window is analysed with [`AudioStatistics::spectral_rolloff`]
 /// (a single rectangular-window FFT per frame, power-weighted). Silent (zero-energy)
 /// frames yield 0 Hz and are plotted, not skipped; only frames for which the call returns
 /// an error are skipped.
