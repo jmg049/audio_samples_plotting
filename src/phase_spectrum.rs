@@ -1,428 +1,144 @@
-//! Phase spectrum plots.
+//! Phase spectrum plots: the phase angle of each frequency over the whole signal.
 //!
-//! Mirrors [`super::spectrum`] but plots the per-bin phase angle
-//! (`Complex::arg()`, in radians) on the y-axis instead of magnitude. Phase is
-//! optionally unwrapped to remove the ±π discontinuities introduced by the
-//! principal-value branch of `atan2`, which is useful for inspecting group
-//! delay and phase-linearity of a signal or filter.
+//! The signal (the average of its channels) is transformed with one FFT, with
+//! no window. The phase of each bin is shown in radians, in `(-π, π]`, or
+//! unwrapped so that neighbouring bins never differ by more than π. Unwrapped
+//! phase shows group delay and whether a filter has linear phase.
+//!
+//! ```rust
+//! use audio_samples::{sample_rate, sine_wave};
+//! use audio_samples_plotting::{AudioPlotting, PhaseSpectrumParams, PlotUtils};
+//! use std::time::Duration;
+//!
+//! let audio = sine_wave::<f64>(440.0, Duration::from_millis(50), sample_rate!(8000), 0.5);
+//! let params = PhaseSpectrumParams::new().unwrap(true).freq_range(0.0, 2000.0);
+//! let plot = audio.plot_phase_spectrum_with(&params)?;
+//! assert_eq!(plot.figure()["layout"]["yaxis"]["title"]["text"], "Unwrapped phase (rad)");
+//! # Ok::<(), audio_samples::AudioSampleError>(())
+//! ```
 
-use plotly::common::Mode;
-use plotly::layout::Axis;
-use plotly::{Layout, Plot, Scatter};
 use std::num::NonZeroUsize;
-use std::path::Path;
 
-use super::composite::PlotComponent;
-use super::{PlotParams, PlotUtils};
-use audio_samples::operations::traits::AudioTransforms;
 use audio_samples::{AudioSampleResult, AudioSamples, StandardSample};
+use serde_json::json;
+use spectrograms::WindowType;
 
-/// Configuration parameters for phase spectrum plot generation.
-///
-/// # Purpose
-/// Encapsulates the settings required to compute and visualise a phase spectrum
-/// from audio samples: FFT size, optional phase unwrapping, frequency-range
-/// filtering, and shared plot styling.
-///
-/// # Intended Usage
-/// Construct via [`PhaseSpectrumParams::new`] (or [`Default::default`]) and refine
-/// with the `with_*` builder setters before passing to
-/// [`create_phase_spectrum_plot`] or the [`AudioPlotting`](crate::AudioPlotting) trait.
-///
-/// # Invariants
-/// - If `n_fft` is `None`, it defaults to the next power of 2 greater than or
-///   equal to the signal length.
-/// - If `freq_range` is `Some`, only frequency bins within `(min_freq, max_freq)`
-///   are displayed.
-/// - When `unwrap` is `true`, phase values are unwrapped along the frequency
-///   axis so successive bins never jump by more than π.
-#[derive(Debug, Clone, Default)]
+use crate::figure::{Figure, impl_plot_utils};
+use crate::spectrum::{select_bins, whole_signal_fft};
+use crate::{PALETTE, PlotParams, plot_params_setters};
+
+/// Parameters of a phase spectrum plot.
+#[derive(Debug, Clone, Default, PartialEq)]
 #[non_exhaustive]
 pub struct PhaseSpectrumParams {
-    /// Base plotting parameters shared across all plot types (title, labels, etc.).
+    /// Title, axis labels, fonts, legend and grid.
     pub plot_params: PlotParams,
-    /// If `true`, phase values are unwrapped along the frequency axis to remove
-    /// ±π discontinuities. If `false`, raw principal-value phase in `(-π, π]` is shown.
+    /// Unwrap the phase along the frequency axis. Default `false`.
     pub unwrap: bool,
-    /// Optional frequency range to display as `(min_hz, max_hz)`. If `None`, shows all bins.
+    /// Frequency range to show, `(low, high)` in Hz. Default: 0 Hz to Nyquist.
     pub freq_range: Option<(f64, f64)>,
-    /// FFT size. If `None`, defaults to next power of 2 >= signal length.
+    /// FFT size. Default: the next power of two at or above the signal length.
+    /// A size below the signal length is raised to it.
     pub n_fft: Option<NonZeroUsize>,
 }
 
+plot_params_setters!(PhaseSpectrumParams);
+
 impl PhaseSpectrumParams {
-    /// Creates default phase-spectrum parameters.
-    ///
-    /// Uses raw (wrapped) principal-value phase, automatic FFT size selection
-    /// (next power of 2 >= signal length), and no frequency-range filtering.
-    ///
-    /// # Returns
-    /// A [`PhaseSpectrumParams`] with default settings.
-    ///
-    /// # Example
-    /// ```rust
-    /// # use audio_samples_plotting::PhaseSpectrumParams;
-    /// let params = PhaseSpectrumParams::new();
-    /// assert!(!params.unwrap);
-    /// ```
-    #[inline]
+    /// The default parameters: wrapped phase over the whole frequency range.
     #[must_use]
     pub fn new() -> Self {
-        Self {
-            plot_params: PlotParams::default(),
-            unwrap: false,
-            freq_range: None,
-            n_fft: None,
-        }
+        Self::default()
     }
 
-    /// Sets the shared plot styling parameters (title, axis labels, grid, etc.).
-    ///
-    /// # Arguments
-    /// - `plot_params` - Shared styling parameters.
-    ///
-    /// # Returns
-    /// The updated [`PhaseSpectrumParams`] for chaining.
-    #[inline]
+    /// Unwraps the phase along the frequency axis, or not.
     #[must_use]
-    pub fn with_plot_params(mut self, plot_params: PlotParams) -> Self {
-        self.plot_params = plot_params;
-        self
-    }
-
-    /// Enables or disables phase unwrapping along the frequency axis.
-    ///
-    /// # Arguments
-    /// - `unwrap` - `true` to unwrap phase, `false` for raw principal values.
-    ///
-    /// # Returns
-    /// The updated [`PhaseSpectrumParams`] for chaining.
-    #[inline]
-    #[must_use]
-    pub const fn with_unwrap(mut self, unwrap: bool) -> Self {
+    pub const fn unwrap(mut self, unwrap: bool) -> Self {
         self.unwrap = unwrap;
         self
     }
 
-    /// Restricts the displayed frequency range to `(min_hz, max_hz)`.
-    ///
-    /// # Arguments
-    /// - `min_hz` - Lower frequency bound, inclusive.
-    /// - `max_hz` - Upper frequency bound, inclusive.
-    ///
-    /// # Returns
-    /// The updated [`PhaseSpectrumParams`] for chaining.
-    #[inline]
+    /// Shows only frequencies from `low` to `high` Hz.
     #[must_use]
-    pub const fn with_freq_range(mut self, min_hz: f64, max_hz: f64) -> Self {
-        self.freq_range = Some((min_hz, max_hz));
+    pub const fn freq_range(mut self, low: f64, high: f64) -> Self {
+        self.freq_range = Some((low, high));
         self
     }
 
-    /// Sets an explicit FFT size.
-    ///
-    /// # Arguments
-    /// - `n_fft` - FFT length. Clamped up to the signal length at render time.
-    ///
-    /// # Returns
-    /// The updated [`PhaseSpectrumParams`] for chaining.
-    #[inline]
+    /// Sets the FFT size.
     #[must_use]
-    pub const fn with_n_fft(mut self, n_fft: NonZeroUsize) -> Self {
+    pub const fn n_fft(mut self, n_fft: NonZeroUsize) -> Self {
         self.n_fft = Some(n_fft);
         self
     }
 }
 
-/// Interactive frequency-domain phase plot.
-///
-/// # Purpose
-/// Encapsulates a rendered Plotly line plot showing the phase spectrum
-/// (frequency vs. phase angle in radians) of an audio signal.
-///
-/// # Intended Usage
-/// Created via [`create_phase_spectrum_plot`] or through the
-/// [`AudioPlotting`](crate::AudioPlotting) trait.
-///
-/// # Invariants
-/// - The underlying `Plot` contains a single line trace representing the phase spectrum.
-/// - The frequency axis is always in Hz.
-/// - The phase axis is in radians (wrapped to `(-π, π]` unless unwrapping is enabled).
+/// A phase spectrum plot. Made by
+/// [`AudioPlotting::plot_phase_spectrum`](crate::AudioPlotting::plot_phase_spectrum).
+#[derive(Debug, Clone)]
 pub struct PhaseSpectrumPlot {
-    _params: PhaseSpectrumParams,
-    plot: Plot,
+    figure: Figure,
 }
 
-impl PlotUtils for PhaseSpectrumPlot {
-    #[inline]
-    fn html(&self) -> AudioSampleResult<String> {
-        Ok(self.plot.to_html())
-    }
+impl_plot_utils!(PhaseSpectrumPlot);
 
-    #[cfg(feature = "html_view")]
-    #[inline]
-    fn show(&self) -> AudioSampleResult<()> {
-        let html = self.html()?;
-        html_view::show(html).map_err(|e| {
-            audio_samples::AudioSampleError::Processing(
-                audio_samples::ProcessingError::external_dependency(
-                    "html_view",
-                    "show",
-                    e.to_string(),
-                ),
-            )
-        })?;
-        Ok(())
-    }
-
-    #[inline]
-    fn save<P: AsRef<Path>>(&self, path: P) -> AudioSampleResult<()> {
-        let path = path.as_ref();
-        let extension = path.extension().and_then(|s| s.to_str()).unwrap_or("html");
-
-        match extension.to_lowercase().as_str() {
-            "html" => {
-                let html = self.html()?;
-                std::fs::write(path, html)
-                    .map_err(|e| audio_samples::AudioSampleError::io("save", &e))?;
-                Ok(())
-            }
-            #[cfg(feature = "static-plots")]
-            "png" | "svg" | "jpeg" | "jpg" | "webp" => {
-                use plotly_static::StaticExporterBuilder;
-                use serde_json::json;
-
-                let mut static_exporter =
-                    StaticExporterBuilder::default().build().map_err(|e| {
-                        audio_samples::AudioSampleError::Processing(
-                            audio_samples::ProcessingError::external_dependency(
-                                "plotly_static",
-                                "save",
-                                e.to_string(),
-                            ),
-                        )
-                    })?;
-
-                let format = crate::image_format(extension);
-                let width = 1920;
-                let height = 1080;
-                let scale = 1.0;
-
-                static_exporter
-                    .write_fig(
-                        path,
-                        &json!(&self.plot.to_json()),
-                        format,
-                        width,
-                        height,
-                        scale,
-                    )
-                    .map_err(|e| {
-                        audio_samples::AudioSampleError::Processing(
-                            audio_samples::ProcessingError::external_dependency(
-                                "plotly_static",
-                                "save",
-                                e.to_string(),
-                            ),
-                        )
-                    })
-            }
-            _ => {
-                #[cfg(not(feature = "static-plots"))]
-                return Err(audio_samples::AudioSampleError::Feature(
-                    audio_samples::FeatureError::NotEnabled {
-                        feature: "static-plots".to_string(),
-                        operation: format!("save plot as {extension}"),
-                    },
-                ));
-
-                #[cfg(feature = "static-plots")]
-                return Err(audio_samples::AudioSampleError::Parameter(
-                    audio_samples::ParameterError::InvalidValue {
-                        parameter: "file_extension".to_string(),
-                        reason: format!(
-                            "Unsupported file extension: {extension}. Supported: html, png, svg, jpeg, jpg, webp"
-                        ),
-                    },
-                ));
-            }
-        }
-    }
-}
-
-impl PlotComponent for PhaseSpectrumPlot {
-    #[inline]
-    fn get_plot(&self) -> &Plot {
-        &self.plot
-    }
-
-    #[inline]
-    fn get_plot_mut(&mut self) -> &mut Plot {
-        &mut self.plot
-    }
-
-    #[inline]
-    fn requires_shared_x_axis(&self) -> bool {
-        false // Frequency spectrum doesn't share a time axis
-    }
-}
-
-/// Creates an interactive phase spectrum plot from audio data.
-///
-/// Computes the FFT of the input signal (converting multi-channel audio to mono
-/// via averaging), extracts the per-bin phase angle (`Complex::arg()`),
-/// optionally unwraps it along the frequency axis, and renders it as a Plotly
-/// line plot. Supports frequency-range filtering and automatic FFT size selection.
-///
-/// # Arguments
-/// * `audio` - The audio data to analyse. Multi-channel audio is converted to
-///   mono by averaging all channels.
-/// * `params` - Configuration controlling FFT size, unwrapping, frequency range,
-///   and plot styling.
-///
-/// # Returns
-/// A [`PhaseSpectrumPlot`] on success, which can be saved or displayed.
-///
-/// # Errors
-/// Returns an error if the FFT computation fails (e.g. insufficient samples,
-/// invalid FFT size).
-///
-/// # Example
-/// ```rust
-/// use audio_samples::{AudioSamples, sample_rate};
-/// use audio_samples_plotting::{create_phase_spectrum_plot, PhaseSpectrumParams, PlotUtils};
-///
-/// let audio = AudioSamples::new_mono(ndarray::Array1::from_elem(4096, 0.0f32), sample_rate!(44100))?;
-/// let params = PhaseSpectrumParams::new().with_unwrap(true);
-/// let plot = create_phase_spectrum_plot(&audio, &params)?;
-/// let html = plot.html()?;
-/// assert!(html.contains("<html"));
-/// # Ok::<(), audio_samples::AudioSampleError>(())
-/// ```
-#[inline]
-pub fn create_phase_spectrum_plot<T>(
+pub(crate) fn create<T: StandardSample>(
     audio: &AudioSamples<'_, T>,
     params: &PhaseSpectrumParams,
-) -> AudioSampleResult<PhaseSpectrumPlot>
-where
-    T: StandardSample,
-{
-    use audio_samples::operations::traits::AudioChannelOps;
-    use audio_samples::operations::types::MonoConversionMethod;
-
-    // Convert to mono if multi-channel (always own the data for FFT).
-    let mono_audio = if audio.num_channels().get() > 1 {
-        audio.to_mono(MonoConversionMethod::Average)?
-    } else {
-        audio.clone().into_owned()
-    };
-
-    // Determine FFT size (must be >= signal length).
-    let signal_len = mono_audio.samples_per_channel();
-    let n_fft = params.n_fft.unwrap_or_else(|| {
-        let mut pow2 = 1;
-        while pow2 < signal_len.get() {
-            pow2 *= 2;
-        }
-        // safety: pow2 is at least 1 from above
-        unsafe { NonZeroUsize::new_unchecked(pow2) }
-    });
-
-    // Ensure n_fft >= signal_len.
-    let n_fft_nz = n_fft.max(signal_len);
-
-    // Perform FFT.
-    let fft_result = mono_audio.fft(n_fft_nz)?;
-
-    // Extract phase from complex FFT result (first channel only since mono).
-    let channel_fft = fft_result.row(0);
-    let mut phases: Vec<f64> = channel_fft.iter().map(|c| c.arg()).collect();
-
-    // Optionally unwrap the phase along the frequency axis.
+) -> AudioSampleResult<PhaseSpectrumPlot> {
+    let (freqs, bins, _) = whole_signal_fft(audio, params.n_fft, WindowType::Rectangular)?;
+    let mut phases: Vec<f64> = bins.iter().map(|c| c.arg()).collect();
     if params.unwrap {
         unwrap_phase(&mut phases);
     }
+    let (freqs, phases) = select_bins(freqs, phases, params.freq_range, false)?;
 
-    // Generate frequency axis (only positive frequencies up to Nyquist as returned by fft).
-    let sample_rate = f64::from(audio.sample_rate().get());
-    let n_bins = phases.len();
-    // Bin spacing must use the FFT length actually computed (n_fft_nz).
-    let freq_bin = sample_rate / (n_fft_nz.get() as f64);
-    let mut frequencies: Vec<f64> = (0..n_bins).map(|i| i as f64 * freq_bin).collect();
-
-    // Apply frequency range filter if specified.
-    let mut filtered_phases = phases;
-    if let Some((min_freq, max_freq)) = params.freq_range {
-        let filtered_pairs: Vec<(f64, f64)> = frequencies
-            .iter()
-            .zip(filtered_phases.iter())
-            .filter(|(f, _)| **f >= min_freq && **f <= max_freq)
-            .map(|(f, p)| (*f, *p))
-            .collect();
-
-        frequencies = filtered_pairs.iter().map(|(f, _)| *f).collect();
-        filtered_phases = filtered_pairs.iter().map(|(_, p)| *p).collect();
-    }
-
-    // Create plotly trace.
-    let trace = Scatter::new(frequencies, filtered_phases)
-        .mode(Mode::Lines)
-        .name("Phase");
-
-    let mut plot = Plot::new();
-    plot.add_trace(trace);
-
-    // Configure layout.
-    let x_label = params
+    let mut figure = Figure::new();
+    figure.add_trace(json!({
+        "type": "scatter",
+        "mode": "lines",
+        "name": "Phase",
+        "x": freqs,
+        "y": phases,
+        "line": {"color": PALETTE[0], "width": 1.2},
+        "hovertemplate": "%{x:.1f} Hz<br>%{y:.3f} rad<extra></extra>",
+        "meta": {"role": "plot"},
+    }));
+    let x_title = params
         .plot_params
         .x_label
         .clone()
-        .unwrap_or_else(|| "Frequency (Hz)".to_string());
-    let y_label = params
-        .plot_params
-        .y_label
-        .clone()
-        .unwrap_or_else(|| "Phase (radians)".to_string());
-
-    let x_axis = Axis::new().title(plotly::common::Title::from(x_label.as_str()));
-    let y_axis = Axis::new().title(plotly::common::Title::from(y_label.as_str()));
-
-    let mut layout = Layout::new().x_axis(x_axis).y_axis(y_axis);
-
-    if let Some(ref title) = params.plot_params.title {
-        layout = layout.title(plotly::common::Title::from(title.as_str()));
+        .unwrap_or_else(|| "Frequency (Hz)".to_owned());
+    let y_title = params.plot_params.y_label.clone().unwrap_or_else(|| {
+        if params.unwrap {
+            "Unwrapped phase (rad)".to_owned()
+        } else {
+            "Phase (rad)".to_owned()
+        }
+    });
+    figure.set_axis("x", json!({"title": {"text": x_title}}));
+    let mut y_axis = json!({"title": {"text": y_title}});
+    if !params.unwrap {
+        // Ticks at multiples of π/2 for wrapped phase.
+        let pi = std::f64::consts::PI;
+        y_axis["tickvals"] = json!([-pi, -pi / 2.0, 0.0, pi / 2.0, pi]);
+        y_axis["ticktext"] = json!(["-π", "-π/2", "0", "π/2", "π"]);
+        y_axis["range"] = json!([-pi * 1.05, pi * 1.05]);
     }
-
-    if params.plot_params.grid {
-        let x_axis_with_grid = Axis::new()
-            .title(plotly::common::Title::from(x_label.as_str()))
-            .grid_color("lightgray");
-        let y_axis_with_grid = Axis::new()
-            .title(plotly::common::Title::from(y_label.as_str()))
-            .grid_color("lightgray");
-
-        layout = layout.x_axis(x_axis_with_grid).y_axis(y_axis_with_grid);
-    }
-
-    plot.set_layout(layout);
-
-    Ok(PhaseSpectrumPlot {
-        _params: params.clone(),
-        plot,
-    })
+    figure.set_axis("y", y_axis);
+    figure.apply_params(&params.plot_params);
+    Ok(PhaseSpectrumPlot { figure })
 }
 
-/// Unwraps a phase sequence in place so successive samples never jump by more
-/// than π. Standard `atan2`-branch unwrapping: whenever the difference between
-/// consecutive samples exceeds π in magnitude, a multiple of 2π is added to
-/// bring it back within `(-π, π]`.
+/// Unwraps a phase sequence in place so successive values never jump by more
+/// than π: whenever the step between neighbours leaves `(-π, π]`, a multiple of
+/// 2π is added to every later value.
 fn unwrap_phase(phases: &mut [f64]) {
     use std::f64::consts::PI;
     let two_pi = 2.0 * PI;
     let mut correction = 0.0;
     for i in 1..phases.len() {
         let mut delta = (phases[i] + correction) - phases[i - 1];
-        // Reduce delta into (-PI, PI] by shifting the running correction.
         while delta > PI {
             correction -= two_pi;
             delta -= two_pi;
@@ -438,53 +154,39 @@ fn unwrap_phase(phases: &mut [f64]) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{AudioPlotting, PlotUtils};
     use audio_samples::sample_rate;
     use audio_samples::utils::generation::sine_wave;
     use std::time::Duration;
 
-    fn test_signal() -> AudioSamples<'static, f32> {
-        sine_wave::<f32>(440.0, Duration::from_millis(50), sample_rate!(44100), 0.8)
-    }
-
     #[test]
-    fn test_phase_spectrum_renders_nonempty_html() {
-        let audio = test_signal();
-        let params = PhaseSpectrumParams::new();
-        let plot = create_phase_spectrum_plot(&audio, &params).unwrap();
-
-        let html = plot.html().unwrap();
-        assert!(!html.is_empty());
-        // The trace name should appear in the rendered plot data.
+    fn phase_range_and_labels() {
+        let audio = sine_wave::<f32>(440.0, Duration::from_millis(50), sample_rate!(44100), 0.8);
+        let plot = audio.plot_phase_spectrum().unwrap();
+        let fig = plot.figure();
+        assert_eq!(fig["data"][0]["name"], "Phase");
+        let pi = std::f64::consts::PI;
         assert!(
-            html.contains("Phase"),
-            "rendered HTML must contain the trace name"
+            fig["data"][0]["y"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|v| v.as_f64().unwrap().abs() <= pi + 1e-12)
         );
-    }
-
-    #[test]
-    fn test_phase_spectrum_unwrap_builder() {
-        let audio = test_signal();
-        // Exercise the builder setters.
         let params = PhaseSpectrumParams::new()
-            .with_unwrap(true)
-            .with_n_fft(audio_samples::nzu!(4096))
-            .with_freq_range(0.0, 5000.0);
-        assert!(params.unwrap);
-        assert_eq!(params.freq_range, Some((0.0, 5000.0)));
-
-        let plot = create_phase_spectrum_plot(&audio, &params).unwrap();
-        let html = plot.html().unwrap();
-        assert!(!html.is_empty());
+            .unwrap(true)
+            .n_fft(audio_samples::nzu!(4096))
+            .freq_range(0.0, 5000.0);
+        let plot = audio.plot_phase_spectrum_with(&params).unwrap();
+        let xs = plot.figure()["data"][0]["x"].as_array().unwrap();
+        assert!(xs.last().unwrap().as_f64().unwrap() <= 5000.0);
     }
 
     #[test]
-    fn test_unwrap_phase_removes_discontinuity() {
+    fn unwrap_removes_the_jump() {
         use std::f64::consts::PI;
-        // A linearly increasing phase that wraps once: 0, PI/2, PI, then wraps
-        // to ~ -PI/2 (which is +3PI/2 unwrapped).
         let mut phases = vec![0.0, PI / 2.0, PI, -PI / 2.0];
         unwrap_phase(&mut phases);
-        // After unwrapping the sequence must be monotonically increasing here.
         assert!((phases[3] - 1.5 * PI).abs() < 1e-9, "got {}", phases[3]);
     }
 }

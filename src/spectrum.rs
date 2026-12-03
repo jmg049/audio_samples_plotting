@@ -1,115 +1,161 @@
-//! Magnitude spectrum plots: [`create_magnitude_spectrum_plot`] and
-//! [`MagnitudeSpectrumPlot`], the magnitude of each FFT bin of one frame or a whole
-//! signal, with a configurable FFT size and frequency range
-//! ([`MagnitudeSpectrumParams`]).
+//! Magnitude spectrum plots: how strong each frequency is over the whole signal.
+//!
+//! The signal (the average of its channels) is multiplied by a window and
+//! transformed with one FFT. By default magnitudes are scaled so that a sine of
+//! amplitude `A` reads `A`, or `20·log10(A)` dB, whatever the window and FFT
+//! size ([`SpectrumScaling::Amplitude`]). For the frequency response of a filter,
+//! plot its impulse response with [`SpectrumScaling::Unscaled`].
+//!
+//! ```rust
+//! use audio_samples::{sample_rate, sine_wave};
+//! use audio_samples_plotting::{AudioPlotting, MagnitudeSpectrumParams, PlotUtils};
+//! use std::time::Duration;
+//!
+//! let audio = sine_wave::<f64>(1000.0, Duration::from_millis(500), sample_rate!(16000), 0.5);
+//! let plot = audio.plot_magnitude_spectrum()?;
+//! let y = plot.figure()["data"][0]["y"].as_array().unwrap();
+//! let peak = y.iter().filter_map(|v| v.as_f64()).fold(f64::MIN, f64::max);
+//! assert!((peak - 20.0 * 0.5f64.log10()).abs() < 0.5); // about -6 dB
+//! # Ok::<(), audio_samples::AudioSampleError>(())
+//! ```
 
-use plotly::common::Mode;
-use plotly::layout::Axis;
-use plotly::{Layout, Plot, Scatter};
 use std::num::NonZeroUsize;
-use std::path::Path;
 
-use super::composite::PlotComponent;
-use super::{PlotParams, PlotUtils};
 use audio_samples::operations::traits::AudioTransforms;
-use audio_samples::{AudioSampleResult, AudioSamples, StandardSample};
+use audio_samples::{AudioSampleResult, AudioSamples, ParameterError, StandardSample};
+use serde_json::json;
+use spectrograms::WindowType;
 
-/// Configuration parameters for magnitude spectrum plot generation.
+use crate::figure::{Figure, impl_plot_utils};
+use crate::freq_axis::FreqAxis;
+use crate::waveform::channel_samples;
+use crate::{PALETTE, PlotParams, plot_params_setters};
+
+/// Parameters of a magnitude spectrum plot.
 ///
-/// # Purpose
-/// Encapsulates all settings required to compute and visualise a magnitude spectrum from
-/// audio samples, including FFT size, windowing, amplitude scale (linear or dB), and
-/// frequency range filtering.
+/// ```rust
+/// use audio_samples_plotting::MagnitudeSpectrumParams;
 ///
-/// # Intended Usage
-/// Construct via [`MagnitudeSpectrumParams::db()`] or [`linear()`](Self::linear) constructor methods,
-/// then modify fields as needed before passing to [`create_magnitude_spectrum_plot`] or
-/// the [`AudioPlotting`](crate::AudioPlotting) trait methods.
-///
-/// # Invariants
-/// - If `n_fft` is `None`, it defaults to the next power of 2 greater than or equal to
-///   the signal length.
-/// - If `freq_range` is `Some`, only frequency bins within `(min_freq, max_freq)` are
-///   displayed.
-/// - `frame_position` is currently unused (reserved for future frame-based analysis).
+/// let params = MagnitudeSpectrumParams::db().log_freq(true).freq_range(20.0, 20000.0);
+/// assert!(params.log_freq);
+/// ```
 #[derive(Debug, Clone)]
 #[non_exhaustive]
 pub struct MagnitudeSpectrumParams {
-    /// Base plotting parameters shared across all plot types (title, labels, legend, etc.).
+    /// Title, axis labels, fonts, legend and grid.
     pub plot_params: PlotParams,
-    /// If `true`, magnitude values are converted to decibels, `20·log10(|X[k]|)` re 1, of
-    /// the unnormalised one-sided DFT (a full-scale sine therefore peaks well above
-    /// 0 dB); bins with `|X[k]|` ≤ 10⁻¹⁰ are drawn at −200 dB.
-    /// If `false`, raw magnitudes `|X[k]|` are plotted. No window is applied.
+    /// Decibels (`20·log10` of the scaled magnitude) instead of the magnitude.
+    /// Default `true`.
     pub db_scale: bool,
-    /// Optional frequency range to display as `(min_hz, max_hz)`. If `None`, shows all bins.
+    /// Frequency range to show, `(low, high)` in Hz. Default: 0 Hz to Nyquist.
     pub freq_range: Option<(f64, f64)>,
-    /// Window type for FFT (reserved for future use; currently unused).
-    pub window_type: Option<spectrograms::WindowType>,
-    /// FFT size. If `None`, defaults to next power of 2 >= signal length. A value
-    /// smaller than the signal length is raised to the signal length (the whole signal
-    /// is always transformed); bin k is plotted at k·`sample_rate`/N for the N used.
+    /// Window applied to the whole signal before the FFT. Default Hann;
+    /// `None` is the same as rectangular.
+    pub window_type: Option<WindowType>,
+    /// FFT size. Default: the next power of two at or above the signal length.
+    /// A size below the signal length is raised to it; the whole signal is
+    /// always transformed.
     pub n_fft: Option<NonZeroUsize>,
-    /// Time position in seconds for frame-based analysis (reserved; currently unused).
-    /// If `None`, computes spectrum for the entire signal.
-    pub frame_position: Option<f64>,
+    /// With `db_scale`, values more than this many dB below the peak are drawn
+    /// at that level, so silence does not stretch the axis. Default 120.
+    pub top_db: Option<f64>,
+    /// A logarithmic frequency axis. The 0 Hz bin is left out. Default `false`.
+    pub log_freq: bool,
+    /// How magnitudes are scaled. Default [`SpectrumScaling::Amplitude`].
+    pub scaling: SpectrumScaling,
 }
 
+/// How a magnitude spectrum scales the FFT magnitudes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[non_exhaustive]
+pub enum SpectrumScaling {
+    /// `2·|X[k]| / sum(window)`: a sine of amplitude `A` reads `A`. The default.
+    #[default]
+    Amplitude,
+    /// `|X[k]|` as the FFT gives it. The spectrum of a filter's impulse
+    /// response is then the filter's gain, 0 dB where it passes a frequency
+    /// unchanged. Use a rectangular window for that.
+    Unscaled,
+}
+
+plot_params_setters!(MagnitudeSpectrumParams);
+
 impl MagnitudeSpectrumParams {
-    /// Creates default parameters for a dB-scaled magnitude spectrum.
-    ///
-    /// Constructs a parameter set with decibel amplitude scaling, automatic FFT size selection
-    /// (next power of 2 >= signal length), and no frequency range filtering. This is the most
-    /// common configuration for analysing frequency content with a perceptually meaningful scale.
-    ///
-    /// # Returns
-    /// A [`MagnitudeSpectrumParams`] instance configured for dB-scale visualisation.
-    ///
-    /// # Example
-    /// ```rust
-    /// # use audio_samples_plotting::MagnitudeSpectrumParams;
-    /// let params = MagnitudeSpectrumParams::db();
-    /// assert!(params.db_scale);
-    /// ```
-    #[inline]
+    /// Decibels with a Hann window. The default.
     #[must_use]
     pub fn db() -> Self {
         Self {
             plot_params: PlotParams::default(),
             db_scale: true,
             freq_range: None,
-            window_type: None,
+            window_type: Some(WindowType::Hanning),
             n_fft: None,
-            frame_position: None,
+            top_db: Some(120.0),
+            log_freq: false,
+            scaling: SpectrumScaling::Amplitude,
         }
     }
 
-    /// Creates default parameters for a linear-scaled magnitude spectrum.
+    /// Magnitudes (not decibels) with a Hann window.
     ///
-    /// Constructs a parameter set with linear amplitude scaling, automatic FFT size selection
-    /// (next power of 2 >= signal length), and no frequency range filtering. Useful for
-    /// inspecting raw magnitude values without logarithmic compression.
-    ///
-    /// # Returns
-    /// A [`MagnitudeSpectrumParams`] instance configured for linear-scale visualisation.
-    ///
-    /// # Example
     /// ```rust
     /// # use audio_samples_plotting::MagnitudeSpectrumParams;
-    /// let params = MagnitudeSpectrumParams::linear();
-    /// assert!(!params.db_scale);
+    /// assert!(!MagnitudeSpectrumParams::linear().db_scale);
     /// ```
-    #[inline]
     #[must_use]
     pub fn linear() -> Self {
         Self {
-            plot_params: PlotParams::default(),
             db_scale: false,
-            freq_range: None,
-            window_type: None,
-            n_fft: None,
-            frame_position: None,
+            ..Self::db()
         }
+    }
+
+    /// The default parameters, [`db`](Self::db).
+    #[must_use]
+    pub fn new() -> Self {
+        Self::db()
+    }
+
+    /// Shows only frequencies from `low` to `high` Hz.
+    #[must_use]
+    pub const fn freq_range(mut self, low: f64, high: f64) -> Self {
+        self.freq_range = Some((low, high));
+        self
+    }
+
+    /// Sets the window.
+    #[must_use]
+    pub fn window(mut self, window: WindowType) -> Self {
+        self.window_type = Some(window);
+        self
+    }
+
+    /// Sets the FFT size.
+    #[must_use]
+    pub const fn n_fft(mut self, n_fft: NonZeroUsize) -> Self {
+        self.n_fft = Some(n_fft);
+        self
+    }
+
+    /// Sets the range below the peak shown in dB.
+    #[must_use]
+    pub const fn top_db(mut self, top_db: f64) -> Self {
+        self.top_db = Some(top_db);
+        self
+    }
+
+    /// Uses a logarithmic frequency axis.
+    #[must_use]
+    pub const fn log_freq(mut self, log: bool) -> Self {
+        self.log_freq = log;
+        self
+    }
+
+    /// Sets how magnitudes are scaled.
+    #[must_use]
+    pub const fn scaling(mut self, scaling: SpectrumScaling) -> Self {
+        self.scaling = scaling;
+        self
     }
 }
 
@@ -120,343 +166,196 @@ impl Default for MagnitudeSpectrumParams {
     }
 }
 
-/// Interactive frequency-domain magnitude plot.
-///
-/// # Purpose
-/// Encapsulates a rendered Plotly line plot showing the magnitude spectrum (frequency vs.
-/// amplitude) of an audio signal. Provides methods for saving to disk and generating HTML.
-///
-/// # Intended Usage
-/// Created via [`create_magnitude_spectrum_plot`] or through the [`AudioPlotting`](crate::AudioPlotting)
-/// trait. Unlike spectrograms, magnitude spectrum plots show a single frequency snapshot
-/// (typically of the entire signal) rather than a time-varying representation.
-///
-/// # Invariants
-/// - The underlying `Plot` contains a single line trace representing the magnitude spectrum.
-/// - Frequency axis is always in Hz.
-/// - Amplitude axis is either in raw magnitude units or decibels, depending on `db_scale`.
+/// A magnitude spectrum plot. Made by
+/// [`AudioPlotting::plot_magnitude_spectrum`](crate::AudioPlotting::plot_magnitude_spectrum).
+#[derive(Debug, Clone)]
 pub struct MagnitudeSpectrumPlot {
-    _params: MagnitudeSpectrumParams,
-    plot: Plot,
+    figure: Figure,
 }
 
-impl PlotUtils for MagnitudeSpectrumPlot {
-    #[inline]
-    fn html(&self) -> AudioSampleResult<String> {
-        Ok(self.plot.to_html())
+impl_plot_utils!(MagnitudeSpectrumPlot);
+
+/// One FFT of the channel average of `audio`, multiplied by `window`.
+///
+/// Returns the bin frequencies in Hz, the complex bins (0 Hz to Nyquist) and
+/// the sum of the window, which scales magnitudes to amplitudes.
+pub(crate) fn whole_signal_fft<T: StandardSample>(
+    audio: &AudioSamples<'_, T>,
+    n_fft: Option<NonZeroUsize>,
+    window: WindowType,
+) -> AudioSampleResult<(Vec<f64>, Vec<spectrograms::Complex<f64>>, f64)> {
+    let channels = channel_samples(audio);
+    let len = channels[0].len();
+    let mut samples: Vec<f64> = (0..len)
+        .map(|i| channels.iter().map(|c| c[i]).sum::<f64>() / channels.len() as f64)
+        .collect();
+    let len_nz = NonZeroUsize::new(len).ok_or_else(|| {
+        audio_samples::AudioSampleError::Parameter(ParameterError::invalid_value(
+            "audio",
+            "the audio has no samples",
+        ))
+    })?;
+    let coefficients: Vec<f64> = spectrograms::make_window::<f64>(window, len_nz).to_vec();
+    for (s, w) in samples.iter_mut().zip(&coefficients) {
+        *s *= w;
     }
+    let window_sum: f64 = coefficients.iter().sum();
 
-    #[cfg(feature = "html_view")]
-    #[inline]
-    fn show(&self) -> AudioSampleResult<()> {
-        let html = self.html()?;
-        html_view::show(html).map_err(|e| {
-            audio_samples::AudioSampleError::Processing(
-                audio_samples::ProcessingError::external_dependency(
-                    "html_view",
-                    "show",
-                    e.to_string(),
-                ),
-            )
-        })?;
-        Ok(())
-    }
-
-    #[inline]
-    fn save<P: AsRef<Path>>(&self, path: P) -> AudioSampleResult<()> {
-        let path = path.as_ref();
-        let extension = path.extension().and_then(|s| s.to_str()).unwrap_or("html");
-
-        match extension.to_lowercase().as_str() {
-            "html" => {
-                let html = self.html()?;
-                std::fs::write(path, html)
-                    .map_err(|e| audio_samples::AudioSampleError::io("save", &e))?;
-                Ok(())
-            }
-            #[cfg(feature = "static-plots")]
-            "png" | "svg" | "jpeg" | "jpg" | "webp" => {
-                use plotly_static::StaticExporterBuilder;
-                use serde_json::json;
-
-                let mut static_exporter =
-                    StaticExporterBuilder::default().build().map_err(|e| {
-                        audio_samples::AudioSampleError::Processing(
-                            audio_samples::ProcessingError::external_dependency(
-                                "plotly_static",
-                                "save",
-                                e.to_string(),
-                            ),
-                        )
-                    })?;
-
-                let format = crate::image_format(extension);
-                // Images are rendered at a fixed 1920 × 1080.
-                let width = 1920;
-                let height = 1080;
-                let scale = 1.0;
-
-                static_exporter
-                    .write_fig(
-                        path,
-                        &json!(&self.plot.to_json()),
-                        format,
-                        width,
-                        height,
-                        scale,
-                    )
-                    .map_err(|e| {
-                        audio_samples::AudioSampleError::Processing(
-                            audio_samples::ProcessingError::external_dependency(
-                                "plotly_static",
-                                "save",
-                                e.to_string(),
-                            ),
-                        )
-                    })
-            }
-            _ => {
-                #[cfg(not(feature = "static-plots"))]
-                return Err(audio_samples::AudioSampleError::Feature(
-                    audio_samples::FeatureError::NotEnabled {
-                        feature: "static-plots".to_string(),
-                        operation: format!("save plot as {extension}"),
-                    },
-                ));
-
-                #[cfg(feature = "static-plots")]
-                return Err(audio_samples::AudioSampleError::Parameter(
-                    audio_samples::ParameterError::InvalidValue {
-                        parameter: "file_extension".to_string(),
-                        reason: format!(
-                            "Unsupported file extension: {extension}. Supported: html, png, svg, jpeg, jpg, webp"
-                        ),
-                    },
-                ));
-            }
-        }
-    }
+    let n_fft = n_fft
+        .unwrap_or_else(|| len_nz.checked_next_power_of_two().unwrap_or(len_nz))
+        .max(len_nz);
+    let windowed = AudioSamples::new_mono(ndarray::Array1::from_vec(samples), audio.sample_rate())?;
+    let bins = windowed.fft(n_fft)?.row(0).to_vec();
+    let spacing = audio.sample_rate_hz() / n_fft.get() as f64;
+    let freqs = (0..bins.len()).map(|k| k as f64 * spacing).collect();
+    Ok((freqs, bins, window_sum))
 }
 
-impl PlotComponent for MagnitudeSpectrumPlot {
-    #[inline]
-    fn get_plot(&self) -> &Plot {
-        &self.plot
+/// Keeps the points whose frequency lies in `range`, and above 0 Hz if `log`.
+pub(crate) fn select_bins(
+    freqs: Vec<f64>,
+    values: Vec<f64>,
+    range: Option<(f64, f64)>,
+    log: bool,
+) -> AudioSampleResult<(Vec<f64>, Vec<f64>)> {
+    let (low, high) = range.unwrap_or((f64::NEG_INFINITY, f64::INFINITY));
+    let (f, v): (Vec<f64>, Vec<f64>) = freqs
+        .into_iter()
+        .zip(values)
+        .filter(|(f, _)| *f >= low && *f <= high && (!log || *f > 0.0))
+        .unzip();
+    if f.is_empty() {
+        return Err(ParameterError::invalid_value(
+            "freq_range",
+            format!("no FFT bin lies between {low} Hz and {high} Hz"),
+        )
+        .into());
     }
-
-    #[inline]
-    fn get_plot_mut(&mut self) -> &mut Plot {
-        &mut self.plot
-    }
-
-    #[inline]
-    fn requires_shared_x_axis(&self) -> bool {
-        false // Frequency spectrum doesn't share time axis
-    }
+    Ok((f, v))
 }
 
-/// Creates an interactive magnitude spectrum plot from audio data.
-///
-/// Computes the FFT of the input signal (converting multi-channel audio to mono via averaging),
-/// extracts magnitude values, optionally converts to dB scale, and renders as a Plotly line plot.
-/// Supports frequency range filtering and automatic FFT size selection.
-///
-/// # Arguments
-/// * `audio` - The audio data to analyse. Multi-channel audio is automatically converted to
-///   mono by averaging all channels.
-/// * `params` - Configuration parameters controlling FFT size, amplitude scale (linear or dB),
-///   frequency range, and plot styling.
-///
-/// # Returns
-/// A [`MagnitudeSpectrumPlot`] on success, which can be saved or displayed.
-///
-/// # Errors
-/// Returns an error if:
-/// - The FFT computation fails (e.g., insufficient samples, invalid FFT size).
-/// - File I/O fails when saving the plot.
-///
-/// # Example
-/// ```rust
-/// use audio_samples::{AudioSamples, sample_rate};
-/// use audio_samples_plotting::{create_magnitude_spectrum_plot, MagnitudeSpectrumParams, PlotUtils};
-///
-/// let audio = AudioSamples::new_mono(ndarray::Array1::from_elem(4096, 0.0f32), sample_rate!(44100))?;
-/// let params = MagnitudeSpectrumParams::db();
-/// let plot = create_magnitude_spectrum_plot(&audio, &params)?;
-/// let path = std::env::temp_dir().join("audio_samples_doc_magnitude_spectrum.html");
-/// plot.save(&path)?;
-/// assert!(path.exists());
-/// std::fs::remove_file(&path)?;
-/// # Ok::<(), Box<dyn std::error::Error>>(())
-/// ```
-#[inline]
-pub fn create_magnitude_spectrum_plot<T>(
+pub(crate) fn create<T: StandardSample>(
     audio: &AudioSamples<'_, T>,
     params: &MagnitudeSpectrumParams,
-) -> AudioSampleResult<MagnitudeSpectrumPlot>
-where
-    T: StandardSample,
-{
-    use audio_samples::operations::traits::AudioChannelOps;
-    use audio_samples::operations::types::MonoConversionMethod;
-
-    // Convert to mono if multi-channel (always clone to own the data for FFT)
-    let mono_audio = if audio.num_channels().get() > 1 {
-        audio.to_mono(MonoConversionMethod::Average)?
-    } else {
-        // Clone to own the data
-        audio.clone().into_owned()
+) -> AudioSampleResult<MagnitudeSpectrumPlot> {
+    let window = params
+        .window_type
+        .clone()
+        .unwrap_or(WindowType::Rectangular);
+    let (freqs, bins, window_sum) = whole_signal_fft(audio, params.n_fft, window)?;
+    let scale = match params.scaling {
+        SpectrumScaling::Amplitude => 2.0 / window_sum.max(f64::MIN_POSITIVE),
+        SpectrumScaling::Unscaled => 1.0,
     };
-
-    // Determine FFT size (must be >= signal length)
-    let signal_len = mono_audio.samples_per_channel();
-    let n_fft = params.n_fft.unwrap_or_else(|| {
-        // Default: use next power of 2 >= signal length
-        let mut pow2 = 1;
-        while pow2 < signal_len.get() {
-            pow2 *= 2;
+    let mut values: Vec<f64> = bins.iter().map(|c| c.norm() * scale).collect();
+    if params.db_scale {
+        values = values.iter().map(|a| 20.0 * a.max(1e-12).log10()).collect();
+        if let Some(top_db) = params.top_db {
+            let peak = values.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+            let floor = peak - top_db.abs();
+            values.iter_mut().for_each(|v| *v = v.max(floor));
         }
-        // safety: will be at least 1 from above
-        unsafe { NonZeroUsize::new_unchecked(pow2) } // No cap - must be >= signal length
-    });
-
-    // Ensure n_fft >= signal_len
-    let n_fft_nz = n_fft.max(signal_len);
-
-    // Perform FFT
-    let fft_result = mono_audio.fft(n_fft_nz)?;
-
-    // Extract magnitude from complex FFT result (only first channel since we converted to mono)
-    let channel_fft = fft_result.row(0);
-    let magnitudes: Vec<f64> = channel_fft
-        .iter()
-        .map(|c| {
-            let mag = c.norm();
-            if params.db_scale {
-                // Convert to dB scale, avoiding log(0)
-                if mag > 1e-10 {
-                    20.0 * mag.log10()
-                } else {
-                    -200.0 // Floor at -200 dB
-                }
-            } else {
-                mag
-            }
-        })
-        .collect();
-
-    // Generate frequency axis (only positive frequencies)
-    let sample_rate = f64::from(audio.sample_rate().get());
-    let n_bins = magnitudes.len();
-    // Bin spacing must use the FFT length actually computed (n_fft_nz), not the
-    // requested n_fft, which may be smaller than the signal length.
-    let freq_bin = sample_rate / (n_fft_nz.get() as f64);
-    let mut frequencies: Vec<f64> = (0..n_bins).map(|i| i as f64 * freq_bin).collect();
-
-    // Apply frequency range filter if specified
-    let mut filtered_magnitudes = magnitudes;
-    if let Some((min_freq, max_freq)) = params.freq_range {
-        let filtered_pairs: Vec<(f64, f64)> = frequencies
-            .iter()
-            .zip(filtered_magnitudes.iter())
-            .filter(|(f, _)| **f >= min_freq && **f <= max_freq)
-            .map(|(f, m)| (*f, *m))
-            .collect();
-
-        frequencies = filtered_pairs.iter().map(|(f, _)| *f).collect();
-        filtered_magnitudes = filtered_pairs.iter().map(|(_, m)| *m).collect();
     }
-
-    // Create plotly trace
-    let trace = Scatter::new(frequencies, filtered_magnitudes)
-        .mode(Mode::Lines)
-        .name("Magnitude");
-
-    let mut plot = Plot::new();
-    plot.add_trace(trace);
-
-    // Configure layout
-    let x_label = params
+    let (freqs, values) = select_bins(freqs, values, params.freq_range, params.log_freq)?;
+    let x_title = params
         .plot_params
         .x_label
         .clone()
-        .unwrap_or_else(|| "Frequency (Hz)".to_string());
-    let y_label = params.plot_params.y_label.clone().unwrap_or_else(|| {
+        .unwrap_or_else(|| "Frequency (Hz)".to_owned());
+
+    let mut x_axis = json!({"title": {"text": x_title}});
+    if params.log_freq {
+        let low = freqs.first().copied().unwrap_or(1.0);
+        let high = freqs.last().copied().unwrap_or(1.0);
+        x_axis = FreqAxis::Log.layout(low, high);
+        x_axis["title"] = json!({"text": x_title});
+    }
+
+    let mut figure = Figure::new();
+    figure.add_trace(json!({
+        "type": "scatter",
+        "mode": "lines",
+        "name": "Magnitude",
+        "x": freqs,
+        "y": values,
+        "line": {"color": PALETTE[0], "width": 1.2},
+        "hovertemplate": "%{x:.1f} Hz<br>%{y:.2f}<extra></extra>",
+        "meta": {"role": "plot"},
+    }));
+    let y_title = params.plot_params.y_label.clone().unwrap_or_else(|| {
         if params.db_scale {
-            "Magnitude (dB)".to_string()
+            "Magnitude (dB)".to_owned()
         } else {
-            "Magnitude".to_string()
+            "Magnitude".to_owned()
         }
     });
-
-    let x_axis = Axis::new().title(plotly::common::Title::from(x_label.as_str()));
-    let y_axis = Axis::new().title(plotly::common::Title::from(y_label.as_str()));
-
-    let mut layout = Layout::new().x_axis(x_axis).y_axis(y_axis);
-
-    if let Some(ref title) = params.plot_params.title {
-        layout = layout.title(plotly::common::Title::from(title.as_str()));
-    }
-
-    if params.plot_params.grid {
-        let x_axis_with_grid = Axis::new()
-            .title(plotly::common::Title::from(x_label.as_str()))
-            .grid_color("lightgray");
-        let y_axis_with_grid = Axis::new()
-            .title(plotly::common::Title::from(y_label.as_str()))
-            .grid_color("lightgray");
-
-        layout = layout.x_axis(x_axis_with_grid).y_axis(y_axis_with_grid);
-    }
-
-    plot.set_layout(layout);
-
-    Ok(MagnitudeSpectrumPlot {
-        _params: params.clone(),
-        plot,
-    })
+    figure.set_axis("x", x_axis);
+    figure.set_axis("y", json!({"title": {"text": y_title}}));
+    figure.apply_params(&params.plot_params);
+    Ok(MagnitudeSpectrumPlot { figure })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{AudioPlotting, PlotUtils};
     use audio_samples::sample_rate;
     use audio_samples::utils::generation::sine_wave;
     use std::time::Duration;
 
-    /// With `n_fft` smaller than the signal, the FFT is computed with the
-    /// signal length, so the frequency axis must use that length too.
+    fn xy(plot: &MagnitudeSpectrumPlot) -> (Vec<f64>, Vec<f64>) {
+        let get = |k: &str| -> Vec<f64> {
+            plot.figure()["data"][0][k]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|v| v.as_f64().unwrap())
+                .collect()
+        };
+        (get("x"), get("y"))
+    }
+
+    /// With `n_fft` smaller than the signal, the FFT uses the signal length,
+    /// and so does the frequency axis.
     #[test]
-    fn spectrum_axis_uses_computed_fft_length() {
-        // 2000 samples at 8 kHz; a 1 kHz tone sits exactly on bin 250 of a 2000-point DFT.
+    fn axis_uses_computed_fft_length() {
+        // 2000 samples at 8 kHz; 1 kHz sits exactly on bin 250 of a 2000-point DFT.
         let audio = sine_wave::<f64>(1000.0, Duration::from_millis(250), sample_rate!(8000), 0.5);
-        let mut params = MagnitudeSpectrumParams::linear();
-        params.n_fft = Some(audio_samples::nzu!(1024));
-        let plot = create_magnitude_spectrum_plot(&audio, &params).unwrap();
-        let json: serde_json::Value = serde_json::from_str(&plot.plot.to_json()).unwrap();
-        let xs: Vec<f64> = json["data"][0]["x"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|v| v.as_f64().unwrap())
-            .collect();
-        let ys: Vec<f64> = json["data"][0]["y"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|v| v.as_f64().unwrap())
-            .collect();
+        let params = MagnitudeSpectrumParams::linear().n_fft(audio_samples::nzu!(1024));
+        let (xs, ys) = xy(&audio.plot_magnitude_spectrum_with(&params).unwrap());
         let peak = ys
             .iter()
             .enumerate()
             .max_by(|a, b| a.1.total_cmp(b.1))
             .unwrap()
             .0;
-        assert!(
-            (xs[peak] - 1000.0).abs() < 1e-6,
-            "peak plotted at {} Hz",
-            xs[peak]
-        );
+        assert!((xs[peak] - 1000.0).abs() < 1e-6, "peak at {} Hz", xs[peak]);
         assert!((xs.last().unwrap() - 4000.0).abs() < 1e-6);
+        // Amplitude scaling: the peak reads the sine's amplitude.
+        assert!((ys[peak] - 0.5).abs() < 0.01, "peak {}", ys[peak]);
+    }
+
+    #[test]
+    fn db_floor_is_relative_to_the_peak() {
+        let audio = sine_wave::<f64>(1000.0, Duration::from_millis(250), sample_rate!(8000), 0.5);
+        let (_, ys) = xy(&audio
+            .plot_magnitude_spectrum_with(&MagnitudeSpectrumParams::db().top_db(60.0))
+            .unwrap());
+        let peak = ys.iter().copied().fold(f64::MIN, f64::max);
+        let low = ys.iter().copied().fold(f64::MAX, f64::min);
+        assert!(peak - low <= 60.0 + 1e-9);
+    }
+
+    #[test]
+    fn log_axis_drops_zero_hertz_and_empty_ranges_fail() {
+        let audio = sine_wave::<f64>(1000.0, Duration::from_millis(250), sample_rate!(8000), 0.5);
+        let plot = audio
+            .plot_magnitude_spectrum_with(&MagnitudeSpectrumParams::db().log_freq(true))
+            .unwrap();
+        let (xs, _) = xy(&plot);
+        assert!(xs[0] > 0.0);
+        assert_eq!(plot.figure()["layout"]["xaxis"]["type"], "log");
+        let empty = MagnitudeSpectrumParams::db().freq_range(5000.0, 6000.0);
+        assert!(audio.plot_magnitude_spectrum_with(&empty).is_err());
     }
 }
