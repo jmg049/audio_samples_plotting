@@ -15,8 +15,9 @@ use super::{LivePlot, LivePlotBuilder};
 /// - the spectrogram up to 8 kHz,
 /// - RMS level and pitch (60 to 800 Hz).
 ///
-/// Regions where the voice activity detector hears sound are shaded, and onsets are
-/// marked, across all three. Core computes every feature; see [`FeatureTracks`].
+/// Regions where the voice activity detector hears sound (above -30 dBFS, see
+/// [`speech_threshold`](Self::speech_threshold)) are shaded, and onsets are marked,
+/// across all three. Core computes every feature; see [`FeatureTracks`].
 ///
 /// For live audio, make one with [`new`](Self::new), open it, and [`push`](Self::push)
 /// audio as it arrives. For a finished recording, [`recording`](Self::recording) makes one
@@ -52,7 +53,7 @@ impl Dashboard {
             tracks: FeatureTracks::new(rate, window)
                 .levels(true, false)
                 .pitch(60.0, 800.0)
-                .speech()
+                .speech(-30.0)
                 .onsets()
                 .title("Level, pitch, sound and onsets"),
         }
@@ -73,6 +74,15 @@ impl Dashboard {
         let dashboard = Self::new(rate, Duration::from_secs_f64(seconds));
         dashboard.push(audio)?;
         Ok(dashboard)
+    }
+
+    /// Sets the level in dBFS above which a hop counts as sound. Default -30, which suits
+    /// noisy recordings; use about -50 for quiet ones. It applies to audio analysed from
+    /// now on, so for a recording set it before opening the plot.
+    #[must_use]
+    pub fn speech_threshold(self, threshold_db: f64) -> Self {
+        self.tracks.set_speech_threshold(threshold_db);
+        self
     }
 
     /// Adds `audio` to every panel, mixed to mono. Returns at once.

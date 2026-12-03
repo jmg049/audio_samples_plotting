@@ -190,6 +190,8 @@ struct Pending {
     overlays: Overlays,
     /// When overlay shapes were last sent; they go at most five times a second.
     overlays_sent: Option<Instant>,
+    /// Restyle messages waiting to be sent, oldest first.
+    restyles: std::collections::VecDeque<Value>,
 }
 
 /// Page errors kept for [`LivePlot::page_errors`].
@@ -391,6 +393,7 @@ impl LivePlotBuilder {
                 specs: Vec::new(),
                 overlays: Overlays::default(),
                 overlays_sent: None,
+                restyles: std::collections::VecDeque::new(),
             }),
             counters: Counters::default(),
             stop: AtomicBool::new(false),
@@ -596,6 +599,31 @@ impl LivePlot {
                 p.relayout.insert(k, v);
             }
         }
+    }
+
+    /// Changes trace properties, as `Plotly.restyle` does: `update` maps a property to
+    /// a value for every trace in `traces`, or to an array with one value per trace.
+    ///
+    /// ```no_run
+    /// # fn f(live: &audio_samples_plotting::live::LivePlot) {
+    /// // Show trace 0 and hide trace 1.
+    /// live.restyle(serde_json::json!({"visible": [true, false]}), &[0, 1]);
+    /// # }
+    /// ```
+    ///
+    /// At most 64 restyles wait for the render thread; past that the oldest is dropped.
+    pub fn restyle(&self, update: Value, traces: &[usize]) {
+        let mut p = self.pending();
+        if p.restyles.len() == 64 {
+            p.restyles.pop_front();
+        }
+        p.restyles
+            .push_back(json!({"op": "restyle", "update": update, "traces": traces}));
+    }
+
+    /// Shows or hides trace `trace`.
+    pub fn set_visible(&self, trace: usize, visible: bool) {
+        self.restyle(json!({ "visible": visible }), &[trace]);
     }
 
     /// Shows `markers` in place of earlier markers with the same legend name.
@@ -858,6 +886,9 @@ fn tick(shared: &Shared, hellos: &mut u32, frame: &mut Vec<f64>) -> Result<(), C
     for spec in std::mem::take(&mut p.new_specs) {
         shared.channel.send(&spec.message())?;
         p.specs.push(spec);
+    }
+    while let Some(message) = p.restyles.pop_front() {
+        shared.channel.send(&message)?;
     }
 
     let mut out = Outbox {

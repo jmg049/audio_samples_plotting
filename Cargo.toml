@@ -124,3 +124,11 @@ required-features = ["live"]
 [[example]]
 name = "live_filter"
 required-features = ["live-streaming"]
+
+[[example]]
+name = "live_before_after"
+required-features = ["live"]
+
+[[example]]
+name = "live_dashboard"
+required-features = ["live"]
