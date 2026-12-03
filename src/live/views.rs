@@ -1096,7 +1096,7 @@ struct TrackSettings {
     pitch: Option<(f64, f64)>,
     pitch_frame: usize,
     level_floor: f64,
-    speech: bool,
+    speech: Option<f64>,
     onsets: bool,
     title: Option<String>,
 }
@@ -1139,6 +1139,8 @@ impl std::fmt::Debug for TrackWork {
 #[derive(Debug)]
 struct TrackInner {
     settings: TrackSettings,
+    /// The sound threshold in dBFS as `f64` bits, read on every hop so it can change.
+    speech_threshold: AtomicU64,
     tag: String,
     input: Mutex<Input>,
     work: Mutex<TrackWork>,
@@ -1179,7 +1181,7 @@ impl FeatureTracks {
             pitch: None,
             pitch_frame: (f64::from(rate.get()) * 0.04).round().max(64.0) as usize,
             level_floor: -80.0,
-            speech: false,
+            speech: None,
             onsets: false,
             title: None,
         })
@@ -1188,8 +1190,10 @@ impl FeatureTracks {
     fn with(settings: TrackSettings) -> Self {
         let hop_seconds = settings.hop as f64 / f64::from(settings.rate.get());
         let capacity = (settings.window.as_secs_f64() / hop_seconds).ceil() as usize + 2;
+        let threshold = settings.speech.unwrap_or(f64::NAN);
         Self {
             inner: Arc::new(TrackInner {
+                speech_threshold: AtomicU64::new(threshold.to_bits()),
                 tag: new_tag("tracks"),
                 input: Mutex::new(Input::new(settings.rate, Some(settings.window))),
                 work: Mutex::new(TrackWork {
@@ -1234,11 +1238,25 @@ impl FeatureTracks {
         })
     }
 
-    /// Shades the regions where `audio_samples`' voice activity detector (energy method,
-    /// one decision per hop) hears sound, across the whole page.
+    /// Shades the regions where `audio_samples`' voice activity detector hears sound,
+    /// across the whole page. It uses the energy method, one decision per hop, and
+    /// counts a hop as sound when its level is above `threshold_db` dBFS. Set the
+    /// threshold above the recording's noise floor: about -30 for a noisy recording,
+    /// -50 for a quiet one. A threshold that is not finite turns the regions off.
     #[must_use]
-    pub fn speech(&self) -> Self {
-        self.change(|s| s.speech = true)
+    pub fn speech(&self, threshold_db: f64) -> Self {
+        self.change(|s| s.speech = threshold_db.is_finite().then_some(threshold_db))
+    }
+
+    /// Changes the sound threshold of [`speech`](Self::speech) in place, keeping the audio
+    /// and tracks so far. It applies from the next hop analysed; regions already shaded
+    /// stay. Does nothing if the regions are off or `threshold_db` is not finite.
+    pub fn set_speech_threshold(&self, threshold_db: f64) {
+        if threshold_db.is_finite() && self.inner.settings.speech.is_some() {
+            self.inner
+                .speech_threshold
+                .store(threshold_db.to_bits(), Ordering::Relaxed);
+        }
     }
 
     /// Marks onsets found by `audio_samples`' onset detector, across the whole page. The
@@ -1329,7 +1347,7 @@ fn pitch_hz(frame: &VecDeque<f32>, rate: NonZeroU32, range: (f64, f64)) -> f64 {
 
 /// Whether `block` holds sound, from `audio_samples`' voice activity detector with one
 /// frame the length of the block.
-fn speech_decision(block: &[f32], rate: NonZeroU32) -> bool {
+fn speech_decision(block: &[f32], rate: NonZeroU32, threshold_db: f64) -> bool {
     let Some(frame) = NonZeroUsize::new(block.len()) else {
         return false;
     };
@@ -1344,6 +1362,7 @@ fn speech_decision(block: &[f32], rate: NonZeroU32) -> bool {
     config.min_silence_frames = 1;
     config.hangover_frames = NonZeroUsize::MIN;
     config.smooth_frames = NonZeroUsize::MIN;
+    config.energy_threshold_db = threshold_db;
     audio
         .voice_activity_mask(&config)
         .is_ok_and(|mask| mask.iter().any(|&v| v))
@@ -1525,9 +1544,10 @@ impl Feed for FeatureTracks {
                 continue;
             }
             let t = (*block_first + s.hop as u64) as f64 / rate;
-            if s.speech {
+            if s.speech.is_some() {
+                let threshold = f64::from_bits(self.inner.speech_threshold.load(Ordering::Relaxed));
                 let start = *block_first as f64 / rate;
-                events.speech(start, t, speech_decision(block, s.rate));
+                events.speech(start, t, speech_decision(block, s.rate, threshold));
             }
             if let Some((r, p)) = levels_db(block, s.rate) {
                 rms.push(&[t, r.max(s.level_floor - 20.0)]);
@@ -1558,7 +1578,7 @@ impl Feed for FeatureTracks {
         if events.dirty {
             events.dirty = false;
             let tag = &self.inner.tag;
-            if s.speech {
+            if s.speech.is_some() {
                 let spans: Vec<(f64, f64)> = events.regions.iter().copied().collect();
                 if let Ok(regions) = Regions::new("Sound", spans) {
                     out.shapes(&format!("{tag}.speech"), region_shapes(&regions));
@@ -1912,8 +1932,11 @@ mod tests {
     fn the_detector_hears_a_tone_and_not_silence() {
         let rate = sample_rate!(16000);
         let tone: Vec<f32> = (0..320).map(|i| 0.5 * (i as f32 * 0.2).sin()).collect();
-        assert!(speech_decision(&tone, rate));
-        assert!(!speech_decision(&[0.0; 320], rate));
+        assert!(speech_decision(&tone, rate, -40.0));
+        assert!(!speech_decision(&[0.0; 320], rate, -40.0));
+        // A tone at -26 dBFS (RMS) is below a -20 dBFS threshold.
+        let quiet: Vec<f32> = tone.iter().map(|v| v * 0.1).collect();
+        assert!(!speech_decision(&quiet, rate, -20.0));
     }
 
     #[test]
