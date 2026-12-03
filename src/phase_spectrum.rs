@@ -240,7 +240,9 @@ impl PlotUtils for PhaseSpectrumPlot {
                 return Err(audio_samples::AudioSampleError::Parameter(
                     audio_samples::ParameterError::InvalidValue {
                         parameter: "file_extension".to_string(),
-                        reason: format!("Unsupported file extension: {}", extension),
+                        reason: format!(
+                            "Unsupported file extension: {extension}. Supported: html, png, svg, jpeg, jpg, webp"
+                        ),
                     },
                 ));
             }

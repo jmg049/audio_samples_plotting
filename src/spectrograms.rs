@@ -118,7 +118,7 @@ impl PlotUtils for SpectrogramPlot {
             #[cfg(not(feature = "static-plots"))]
             "png" | "svg" | "jpeg" | "jpg" | "webp" => Err(
                 audio_samples::AudioSampleError::Feature(audio_samples::FeatureError::NotEnabled {
-                    feature: "plotly_static".to_string(),
+                    feature: "static-plots".to_string(),
                     operation: "save plot as static image (PNG/SVG/etc)".to_string(),
                 }),
             ),
