@@ -26,7 +26,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         ExampleClip::DrumLoop,
         Duration::from_secs(4),
         sample_rate!(22050),
-    );
+    )?;
     let onsets = drums.detect_onsets(&OnsetDetectionConfig::default())?;
     let beats = drums.detect_beats(&BeatTrackingConfig::new(
         110.0,
@@ -44,7 +44,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         ExampleClip::NoisyRecording,
         Duration::from_secs(6),
         sample_rate!(16000),
-    );
+    )?;
     // The noise sits near -35 dBFS, so the threshold goes above it.
     let mut vad = VadConfig::default();
     vad.energy_threshold_db = -28.0;

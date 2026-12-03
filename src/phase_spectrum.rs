@@ -10,7 +10,7 @@
 //! use audio_samples_plotting::{AudioPlotting, PhaseSpectrumParams, PlotUtils};
 //! use std::time::Duration;
 //!
-//! let audio = sine_wave::<f64>(440.0, Duration::from_millis(50), sample_rate!(8000), 0.5);
+//! let audio = sine_wave::<f64>(440.0, Duration::from_millis(50), sample_rate!(8000), 0.5)?;
 //! let params = PhaseSpectrumParams::new().unwrap(true).freq_range(0.0, 2000.0);
 //! let plot = audio.plot_phase_spectrum_with(&params)?;
 //! assert_eq!(plot.figure()["layout"]["yaxis"]["title"]["text"], "Unwrapped phase (rad)");
@@ -161,7 +161,8 @@ mod tests {
 
     #[test]
     fn phase_range_and_labels() {
-        let audio = sine_wave::<f32>(440.0, Duration::from_millis(50), sample_rate!(44100), 0.8);
+        let audio =
+            sine_wave::<f32>(440.0, Duration::from_millis(50), sample_rate!(44100), 0.8).unwrap();
         let plot = audio.plot_phase_spectrum().unwrap();
         let fig = plot.figure();
         assert_eq!(fig["data"][0]["name"], "Phase");

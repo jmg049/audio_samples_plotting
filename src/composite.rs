@@ -9,7 +9,7 @@
 //! use audio_samples_plotting::{AudioPlotting, CompositePlot, PlotUtils};
 //! use std::time::Duration;
 //!
-//! let audio = sine_wave::<f64>(440.0, Duration::from_millis(500), sample_rate!(16000), 0.5);
+//! let audio = sine_wave::<f64>(440.0, Duration::from_millis(500), sample_rate!(16000), 0.5)?;
 //! let page = CompositePlot::new()
 //!     .title("A4")
 //!     .add_plot(audio.plot_waveform()?)
@@ -194,7 +194,15 @@ impl CompositePlot {
                 y: span(row, rows, true),
             };
             let room = column_room[col];
-            add_part(&mut figure, part, cell, room, index, &mut next, &mut time_axes);
+            add_part(
+                &mut figure,
+                part,
+                cell,
+                room,
+                index,
+                &mut next,
+                &mut time_axes,
+            );
         }
         if self.link_time_axes {
             if let Some((first, rest)) = time_axes.split_first() {
@@ -499,7 +507,8 @@ mod tests {
 
     #[test]
     fn waveform_over_spectrogram_shares_time() {
-        let audio = sine_wave::<f64>(440.0, Duration::from_millis(500), sample_rate!(16000), 0.5);
+        let audio =
+            sine_wave::<f64>(440.0, Duration::from_millis(500), sample_rate!(16000), 0.5).unwrap();
         let waveform = audio
             .plot_waveform()
             .unwrap()
@@ -528,7 +537,8 @@ mod tests {
     #[test]
     fn panels_and_paper_shapes_move_into_their_cell() {
         let audio =
-            stereo_sine_wave::<f64>(440.0, Duration::from_millis(200), sample_rate!(8000), 0.5);
+            stereo_sine_wave::<f64>(440.0, Duration::from_millis(200), sample_rate!(8000), 0.5)
+                .unwrap();
         let waveform = audio.plot_waveform().unwrap().add_vline(0.1, Some("here"));
         let page = CompositePlot::new()
             .add_plot(audio.plot_waveform().unwrap())
@@ -551,7 +561,8 @@ mod tests {
 
     #[test]
     fn stacked_plots_have_the_same_width() {
-        let audio = sine_wave::<f64>(440.0, Duration::from_millis(300), sample_rate!(16000), 0.5);
+        let audio =
+            sine_wave::<f64>(440.0, Duration::from_millis(300), sample_rate!(16000), 0.5).unwrap();
         let page = CompositePlot::new()
             .add_plot(audio.plot_waveform().unwrap())
             .add_plot(audio.plot_spectrogram().unwrap())
@@ -560,15 +571,21 @@ mod tests {
         let fig = page.figure();
         // The spectrogram has a colour bar and the waveform does not; both
         // plot areas still end at the same place, left of the colour bar.
-        assert_eq!(fig["layout"]["xaxis"]["domain"], fig["layout"]["xaxis2"]["domain"]);
+        assert_eq!(
+            fig["layout"]["xaxis"]["domain"],
+            fig["layout"]["xaxis2"]["domain"]
+        );
         let end = fig["layout"]["xaxis"]["domain"][1].as_f64().unwrap();
-        let bar = fig["layout"]["coloraxis"]["colorbar"]["x"].as_f64().unwrap();
+        let bar = fig["layout"]["coloraxis"]["colorbar"]["x"]
+            .as_f64()
+            .unwrap();
         assert!(end < bar);
     }
 
     #[test]
     fn grid_must_hold_every_plot() {
-        let audio = sine_wave::<f64>(440.0, Duration::from_millis(100), sample_rate!(8000), 0.5);
+        let audio =
+            sine_wave::<f64>(440.0, Duration::from_millis(100), sample_rate!(8000), 0.5).unwrap();
         let make = || audio.plot_magnitude_spectrum().unwrap();
         let too_small = CompositePlot::new()
             .layout(CompositeLayout::Grid { rows: 1, cols: 1 })

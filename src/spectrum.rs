@@ -11,7 +11,7 @@
 //! use audio_samples_plotting::{AudioPlotting, MagnitudeSpectrumParams, PlotUtils};
 //! use std::time::Duration;
 //!
-//! let audio = sine_wave::<f64>(1000.0, Duration::from_millis(500), sample_rate!(16000), 0.5);
+//! let audio = sine_wave::<f64>(1000.0, Duration::from_millis(500), sample_rate!(16000), 0.5)?;
 //! let plot = audio.plot_magnitude_spectrum()?;
 //! let y = plot.figure()["data"][0]["y"].as_array().unwrap();
 //! let peak = y.iter().filter_map(|v| v.as_f64()).fold(f64::MIN, f64::max);
@@ -320,7 +320,8 @@ mod tests {
     #[test]
     fn axis_uses_computed_fft_length() {
         // 2000 samples at 8 kHz; 1 kHz sits exactly on bin 250 of a 2000-point DFT.
-        let audio = sine_wave::<f64>(1000.0, Duration::from_millis(250), sample_rate!(8000), 0.5);
+        let audio =
+            sine_wave::<f64>(1000.0, Duration::from_millis(250), sample_rate!(8000), 0.5).unwrap();
         let params = MagnitudeSpectrumParams::linear().n_fft(audio_samples::nzu!(1024));
         let (xs, ys) = xy(&audio.plot_magnitude_spectrum_with(&params).unwrap());
         let peak = ys
@@ -337,7 +338,8 @@ mod tests {
 
     #[test]
     fn db_floor_is_relative_to_the_peak() {
-        let audio = sine_wave::<f64>(1000.0, Duration::from_millis(250), sample_rate!(8000), 0.5);
+        let audio =
+            sine_wave::<f64>(1000.0, Duration::from_millis(250), sample_rate!(8000), 0.5).unwrap();
         let (_, ys) = xy(&audio
             .plot_magnitude_spectrum_with(&MagnitudeSpectrumParams::db().top_db(60.0))
             .unwrap());
@@ -348,7 +350,8 @@ mod tests {
 
     #[test]
     fn log_axis_drops_zero_hertz_and_empty_ranges_fail() {
-        let audio = sine_wave::<f64>(1000.0, Duration::from_millis(250), sample_rate!(8000), 0.5);
+        let audio =
+            sine_wave::<f64>(1000.0, Duration::from_millis(250), sample_rate!(8000), 0.5).unwrap();
         let plot = audio
             .plot_magnitude_spectrum_with(&MagnitudeSpectrumParams::db().log_freq(true))
             .unwrap();

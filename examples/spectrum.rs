@@ -16,7 +16,7 @@ use audio_samples_plotting::{AudioPlotting, MagnitudeSpectrumParams};
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     // A band-limited square wave: odd harmonics falling as 1/n.
     let square =
-        square_wave_bandlimited::<f64>(220.0, Duration::from_secs(1), sample_rate!(22050), 0.5);
+        square_wave_bandlimited::<f64>(220.0, Duration::from_secs(1), sample_rate!(22050), 0.5)?;
 
     // The default: decibels on a linear frequency axis.
     plots::keep("spectrum", &square.plot_magnitude_spectrum()?)?;
@@ -35,7 +35,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         ExampleClip::Chords,
         Duration::from_secs(4),
         sample_rate!(22050),
-    );
+    )?;
     let log = MagnitudeSpectrumParams::db()
         .title("Chords, logarithmic frequency")
         .log_freq(true)

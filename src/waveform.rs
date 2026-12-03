@@ -5,7 +5,7 @@
 //! use audio_samples_plotting::{AudioPlotting, ChannelManagementStrategy, PlotUtils, WaveformPlotParams};
 //! use std::time::Duration;
 //!
-//! let audio = stereo_sine_wave::<f32>(220.0, Duration::from_millis(100), sample_rate!(16000), 0.5);
+//! let audio = stereo_sine_wave::<f32>(220.0, Duration::from_millis(100), sample_rate!(16000), 0.5)?;
 //!
 //! // One panel per channel (the default for multi-channel audio).
 //! let panels = audio.plot_waveform()?;
@@ -325,6 +325,7 @@ mod tests {
             sample_rate!(8000),
             0.5,
         )
+        .unwrap()
     }
 
     #[test]
@@ -393,7 +394,8 @@ mod tests {
             std::time::Duration::from_secs(2),
             sample_rate!(44100),
             0.5,
-        );
+        )
+        .unwrap();
         let plot = audio.plot_waveform().unwrap();
         let x = plot.figure()["data"][0]["x"].as_array().unwrap();
         assert!(x.len() <= DECIMATE_THRESHOLD.get());

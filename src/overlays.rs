@@ -12,7 +12,7 @@
 //! use audio_samples_plotting::{AudioPlotting, Markers, PlotUtils, Regions, TimeOverlays, Track};
 //! use std::time::Duration;
 //!
-//! let audio = sine_wave::<f64>(220.0, Duration::from_secs(1), sample_rate!(16000), 0.5);
+//! let audio = sine_wave::<f64>(220.0, Duration::from_secs(1), sample_rate!(16000), 0.5)?;
 //! let plot = audio
 //!     .plot_waveform()?
 //!     .add_track(Track::rms(&audio, nzu!(1024), nzu!(256)))

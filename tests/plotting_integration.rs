@@ -11,7 +11,7 @@ use audio_samples_plotting::{
 use serde_json::Value;
 
 fn mono() -> AudioSamples<'static, f64> {
-    sine_wave::<f64>(440.0, Duration::from_millis(500), sample_rate!(16000), 0.5)
+    sine_wave::<f64>(440.0, Duration::from_millis(500), sample_rate!(16000), 0.5).unwrap()
 }
 
 fn numbers(value: &Value) -> Vec<f64> {
@@ -27,7 +27,8 @@ fn numbers(value: &Value) -> Vec<f64> {
 fn every_default_plot_renders() {
     let audio = mono();
     let stereo =
-        stereo_sine_wave::<f64>(440.0, Duration::from_millis(250), sample_rate!(16000), 0.5);
+        stereo_sine_wave::<f64>(440.0, Duration::from_millis(250), sample_rate!(16000), 0.5)
+            .unwrap();
     let pages = [
         audio.plot_waveform().unwrap().html(),
         audio.plot_spectrogram().unwrap().html(),
@@ -75,7 +76,8 @@ fn waveform_overlays_line_up_in_time() {
 /// Frequencies in Hz are converted to the spectrogram's kHz axis.
 #[test]
 fn spectrogram_overlays_follow_the_axis_unit() {
-    let audio = sine_wave::<f64>(1500.0, Duration::from_millis(500), sample_rate!(16000), 0.5);
+    let audio =
+        sine_wave::<f64>(1500.0, Duration::from_millis(500), sample_rate!(16000), 0.5).unwrap();
     let plot = audio
         .plot_spectrogram_with(&SpectrogramPlotParams::linear_db())
         .unwrap()
@@ -98,7 +100,7 @@ fn spectrogram_overlays_follow_the_axis_unit() {
 /// The automatic zoom can show less than 1 kHz; the label still matches the data.
 #[test]
 fn spectrogram_zoomed_below_1khz_is_labelled_in_khz() {
-    let audio = sine_wave::<f64>(220.0, Duration::from_secs(1), sample_rate!(44100), 0.5);
+    let audio = sine_wave::<f64>(220.0, Duration::from_secs(1), sample_rate!(44100), 0.5).unwrap();
     let plot = audio
         .plot_spectrogram_with(&SpectrogramPlotParams::linear_db())
         .unwrap();

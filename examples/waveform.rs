@@ -21,7 +21,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         ExampleClip::DrumLoop,
         Duration::from_secs(4),
         sample_rate!(22050),
-    );
+    )?;
 
     // The default plot.
     plots::keep("waveform", &drums.plot_waveform()?)?;
@@ -35,7 +35,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // Stereo with chords on the left and drums on the right: one panel per
     // channel (the default), panels side by side, or both on one pair of axes.
-    let stereo = plots::stereo_clip();
+    let stereo = plots::stereo_clip()?;
     plots::keep("waveform_stereo_panels", &stereo.plot_waveform()?)?;
     let side_by_side =
         WaveformPlotParams::new().channels(ChannelManagementStrategy::Separate(Layout::Horizontal));
