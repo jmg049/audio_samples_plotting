@@ -24,6 +24,12 @@ rustdoc-args = ["--cfg", "docsrs"]
 unexpected_cfgs = { level = "warn", check-cfg = ["cfg(docsrs)"] }
 
 [lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+unreachable = "deny"
+todo = "deny"
+unimplemented = "deny"
 unit_cmp = "deny"
 match_same_arms = "warn"
 
@@ -53,8 +59,6 @@ needless_borrows_for_generic_args = "allow"
 if_same_then_else = "allow"
 unnecessary_cast = "allow"
 identity_op = "allow"
-unwrap_used = "allow"
-panic = "allow"
 panic_in_result_fn = "allow"
 missing_errors_doc = "allow"
 exhaustive_enums = "allow"

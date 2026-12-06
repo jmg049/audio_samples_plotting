@@ -13,8 +13,11 @@
 //!
 //! let audio = sine_wave::<f64>(1000.0, Duration::from_millis(500), sample_rate!(16000), 0.5)?;
 //! let plot = audio.plot_magnitude_spectrum()?;
-//! let y = plot.figure()["data"][0]["y"].as_array().unwrap();
-//! let peak = y.iter().filter_map(|v| v.as_f64()).fold(f64::MIN, f64::max);
+//! let peak = plot.figure()["data"][0]["y"]
+//!     .as_array()
+//!     .into_iter()
+//!     .flatten()
+//!     .filter_map(|v| v.as_f64()).fold(f64::MIN, f64::max);
 //! assert!((peak - 20.0 * 0.5f64.log10()).abs() < 0.5); // about -6 dB
 //! # Ok::<(), audio_samples::AudioSampleError>(())
 //! ```
@@ -195,7 +198,7 @@ pub(crate) fn whole_signal_fft<T: StandardSample>(
             "the audio has no samples",
         ))
     })?;
-    let coefficients: Vec<f64> = spectrograms::make_window::<f64>(window, len_nz).to_vec();
+    let coefficients: Vec<f64> = spectrograms::try_make_window::<f64>(window, len_nz)?.to_vec();
     for (s, w) in samples.iter_mut().zip(&coefficients) {
         *s *= w;
     }
