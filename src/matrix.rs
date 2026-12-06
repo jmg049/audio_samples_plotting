@@ -15,8 +15,9 @@
 //!
 //! let chroma = Array2::<f64>::zeros((12, 100));
 //! let params = MatrixPlotParams::new(AxisKind::Time, AxisKind::Chroma);
-//! let plot = plot_matrix(chroma.view(), &params).unwrap();
+//! let plot = plot_matrix(chroma.view(), &params)?;
 //! assert!(plot.html().contains("<html"));
+//! # Ok::<(), Box<dyn std::error::Error>>(())
 //! ```
 
 use ndarray::{ArrayView1, ArrayView2};
@@ -372,9 +373,10 @@ fn block_peaks<F: AudioFloat>(y: ArrayView1<'_, F>, hop: usize) -> Vec<f64> {
 /// use ndarray::Array1;
 ///
 /// let y = Array1::<f64>::zeros(1000);
-/// let plot = plot_waveform_bars(y.view(), 22050.0, 50, 0.4).unwrap();
+/// let plot = plot_waveform_bars(y.view(), 22050.0, 50, 0.4)?;
 /// assert!(plot.html().contains("<html"));
 /// assert!(plot_waveform_bars(y.view(), 22050.0, 0, 0.4).is_err());
+/// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
 pub fn plot_waveform_bars<F: AudioFloat>(
     y: ArrayView1<'_, F>,
@@ -444,8 +446,9 @@ pub fn plot_waveform_bars<F: AudioFloat>(
 /// use ndarray::{Array1, array};
 ///
 /// let y = Array1::<f64>::zeros(2048);
-/// let plot = plot_waveform_f0(y.view(), array![220.0, 220.0].view(), 22050.0, 1024, 12).unwrap();
+/// let plot = plot_waveform_f0(y.view(), array![220.0, 220.0].view(), 22050.0, 1024, 12)?;
 /// assert!(plot.html().contains("<html"));
+/// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
 pub fn plot_waveform_f0<F: AudioFloat>(
     y: ArrayView1<'_, F>,

@@ -69,8 +69,8 @@
 //! let spectrogram = audio
 //!     .plot_spectrogram()?
 //!     .add_track(Track::spectral_centroid(&audio, nzu!(1024), nzu!(256)));
-//! # assert_eq!(plot.figure()["data"].as_array().unwrap().len(), 2);
-//! # assert_eq!(spectrogram.figure()["data"].as_array().unwrap().len(), 2);
+//! # assert_eq!(plot.figure()["data"].as_array().map(Vec::len), Some(2));
+//! # assert_eq!(spectrogram.figure()["data"].as_array().map(Vec::len), Some(2));
 //! # Ok::<(), audio_samples::AudioSampleError>(())
 //! ```
 //!

@@ -9,7 +9,7 @@
 //!
 //! // One panel per channel (the default for multi-channel audio).
 //! let panels = audio.plot_waveform()?;
-//! assert_eq!(panels.figure()["data"].as_array().unwrap().len(), 2);
+//! assert_eq!(panels.figure()["data"].as_array().map(Vec::len), Some(2));
 //!
 //! // Both channels on one pair of axes.
 //! let params = WaveformPlotParams::new().channels(ChannelManagementStrategy::Overlap);

@@ -32,7 +32,7 @@ const IMAGE_SIZE: (usize, usize) = (1920, 1080);
 /// let plot = audio.plot_waveform()?;
 /// let page = plot.html();
 /// assert!(page.contains("Plotly.newPlot"));
-/// assert_eq!(plot.figure()["data"].as_array().unwrap().len(), 1);
+/// assert_eq!(plot.figure()["data"].as_array().map(Vec::len), Some(1));
 /// # Ok::<(), audio_samples::AudioSampleError>(())
 /// ```
 pub trait PlotUtils {
@@ -303,34 +303,42 @@ pub(crate) fn merge(target: &mut Map<String, Value>, fields: Value) {
     }
 }
 
+/// `value` as an object, replacing it with an empty one when it is another kind of value.
+fn as_map(value: &mut Value) -> &mut Map<String, Value> {
+    match value {
+        Value::Object(map) => map,
+        other => {
+            *other = Value::Object(Map::new());
+            as_map(other)
+        }
+    }
+}
+
+/// `value` as an array, replacing it with an empty one when it is another kind of value.
+fn as_vec(value: &mut Value) -> &mut Vec<Value> {
+    match value {
+        Value::Array(list) => list,
+        other => {
+            *other = Value::Array(Vec::new());
+            as_vec(other)
+        }
+    }
+}
+
 /// The object at `key` in `value`, created if missing or not an object.
 pub(crate) fn object_mut<'v>(value: &'v mut Value, key: &str) -> &'v mut Map<String, Value> {
-    if !value.is_object() {
-        *value = Value::Object(Map::new());
-    }
-    let map = value.as_object_mut().expect("just made an object");
-    let entry = map
+    let entry = as_map(value)
         .entry(key.to_owned())
         .or_insert_with(|| Value::Object(Map::new()));
-    if !entry.is_object() {
-        *entry = Value::Object(Map::new());
-    }
-    entry.as_object_mut().expect("just made an object")
+    as_map(entry)
 }
 
 /// The array at `key` in `value`, created if missing or not an array.
 pub(crate) fn array_mut<'v>(value: &'v mut Value, key: &str) -> &'v mut Vec<Value> {
-    if !value.is_object() {
-        *value = Value::Object(Map::new());
-    }
-    let map = value.as_object_mut().expect("just made an object");
-    let entry = map
+    let entry = as_map(value)
         .entry(key.to_owned())
         .or_insert_with(|| Value::Array(Vec::new()));
-    if !entry.is_array() {
-        *entry = Value::Array(Vec::new());
-    }
-    entry.as_array_mut().expect("just made an array")
+    as_vec(entry)
 }
 
 /// Escapes text for an HTML element body.

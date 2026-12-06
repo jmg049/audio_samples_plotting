@@ -18,7 +18,7 @@
 //!     .add_hline(1000.0, Some("1 kHz"));
 //!
 //! // The axis is in kHz, so the track is too.
-//! let centroid = plot.figure()["data"][1]["y"][0].as_f64().unwrap();
+//! let centroid = plot.figure()["data"][1]["y"][0].as_f64().unwrap_or(f64::NAN);
 //! assert!((centroid - 1.0).abs() < 0.1);
 //! # Ok::<(), audio_samples::AudioSampleError>(())
 //! ```

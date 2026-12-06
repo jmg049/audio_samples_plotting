@@ -805,7 +805,7 @@ impl ScrollingSpectrogram {
 
 impl LiveView for ScrollingSpectrogram {}
 
-#[cfg(test)]
+#[cfg(all(test, feature = "live-streaming"))]
 impl ScrollingSpectrogram {
     pub(crate) fn waiting_samples(&self) -> usize {
         lock(&self.inner.input).samples.len()

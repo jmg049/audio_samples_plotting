@@ -1,5 +1,14 @@
 //! Checks the figures the plot types build: trace counts, axes, ranges and
 //! where overlays land. Nothing is written to disk.
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::unreachable,
+    clippy::todo,
+    clippy::unimplemented,
+    reason = "tests may unwrap and panic"
+)]
 
 use std::time::Duration;
 
