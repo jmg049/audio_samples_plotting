@@ -101,9 +101,11 @@ use html_view::{Channel, ChannelError, ChannelOptions, ViewerHandle, ViewerOptio
 use serde_json::{Map, Value, json};
 
 use crate::PlotUtils;
+use crate::Theme;
 use crate::composite::{CompositeLayout, CompositePlot};
 use crate::figure::{Figure, axis_key, impl_plot_utils, merge};
 use crate::overlays::{Markers, Regions, marker_shapes, region_shapes};
+use crate::theme::LINE_COLOR;
 use controls::lock;
 use out::{Counters, Outbox, Overlays};
 use stream::{AppendRing, Latest, StreamKind, StreamSpec, Target};
@@ -207,6 +209,7 @@ struct Shared {
     counters: Counters,
     stop: AtomicBool,
     frame_time: Duration,
+    theme: Option<Theme>,
 }
 
 /// One part of the page: a finished plot or a live view.
@@ -225,6 +228,7 @@ pub struct LivePlotBuilder {
     fps: f64,
     size: (u32, u32),
     layout: CompositeLayout,
+    theme: Option<Theme>,
 }
 
 impl std::fmt::Debug for LivePlotBuilder {
@@ -236,6 +240,7 @@ impl std::fmt::Debug for LivePlotBuilder {
             .field("fps", &self.fps)
             .field("size", &self.size)
             .field("layout", &self.layout)
+            .field("theme", &self.theme)
             .finish()
     }
 }
@@ -296,6 +301,14 @@ impl LivePlotBuilder {
         self
     }
 
+    /// Sets the colours and fonts of the plots and the controls, also for a figure set
+    /// later with [`LivePlot::set_figure`].
+    #[must_use]
+    pub fn theme(mut self, theme: Theme) -> Self {
+        self.theme = Some(theme);
+        self
+    }
+
     /// The figure the page starts with.
     ///
     /// # Errors
@@ -331,6 +344,9 @@ impl LivePlotBuilder {
             if let Some(layout) = figure.get_mut("layout").and_then(Value::as_object_mut) {
                 merge(layout, json!({"title": {"text": title}}));
             }
+        }
+        if let Some(theme) = &self.theme {
+            theme.apply(&mut figure);
         }
         Ok(figure)
     }
@@ -398,6 +414,7 @@ impl LivePlotBuilder {
             counters: Counters::default(),
             stop: AtomicBool::new(false),
             frame_time: Duration::from_secs_f64(1.0 / self.fps),
+            theme: self.theme,
         });
         let thread_shared = shared.clone();
         let thread = std::thread::Builder::new()
@@ -448,6 +465,7 @@ impl LivePlot {
             fps: DEFAULT_FPS,
             size: (1280, 800),
             layout: CompositeLayout::Vertical,
+            theme: None,
         }
     }
 
@@ -643,7 +661,8 @@ impl LivePlot {
 
     /// Shows `markers` in place of earlier markers with the same legend name.
     pub fn set_markers(&self, markers: &Markers) {
-        let (shapes, _) = marker_shapes(markers, "#444444", 10);
+        let (mut shapes, _) = marker_shapes(markers, LINE_COLOR, 10);
+        self.recolor(&mut shapes);
         self.pending()
             .overlays
             .set(&format!("markers:{}", markers.legend_name()), shapes);
@@ -651,10 +670,20 @@ impl LivePlot {
 
     /// Shows `regions` in place of earlier regions with the same legend name.
     pub fn set_regions(&self, regions: &Regions) {
-        self.pending().overlays.set(
-            &format!("regions:{}", regions.legend_name()),
-            region_shapes(regions),
-        );
+        let mut shapes = region_shapes(regions);
+        self.recolor(&mut shapes);
+        self.pending()
+            .overlays
+            .set(&format!("regions:{}", regions.legend_name()), shapes);
+    }
+
+    /// Gives overlay shapes the colours of the theme.
+    fn recolor(&self, shapes: &mut [Value]) {
+        if let Some(theme) = &self.shared.theme {
+            for shape in shapes {
+                theme.recolor(shape);
+            }
+        }
     }
 
     /// Removes the markers or regions with legend name `name`.
@@ -669,8 +698,12 @@ impl LivePlot {
     /// update methods keep naming traces by index. The controls stay as they are, so a
     /// slider can be dragged while each value draws a new figure.
     pub fn set_figure(&self, plot: &impl PlotUtils) {
+        let mut figure = plot.figure().clone();
+        if let Some(theme) = &self.shared.theme {
+            theme.apply(&mut figure);
+        }
         let mut p = self.pending();
-        p.figure = plot.figure().clone();
+        p.figure = figure;
         p.figure_changed = true;
     }
 
@@ -935,6 +968,7 @@ fn tick(shared: &Shared, hellos: &mut u32, frame: &mut Vec<f64>) -> Result<(), C
     let mut out = Outbox {
         channel: &shared.channel,
         counters: &shared.counters,
+        theme: shared.theme.as_ref(),
         overlays: &mut p.overlays,
         closed: false,
     };
@@ -949,6 +983,7 @@ fn tick(shared: &Shared, hellos: &mut u32, frame: &mut Vec<f64>) -> Result<(), C
     let mut out = Outbox {
         channel: &shared.channel,
         counters: &shared.counters,
+        theme: shared.theme.as_ref(),
         overlays: &mut Overlays::default(),
         closed,
     };

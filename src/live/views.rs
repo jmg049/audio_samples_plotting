@@ -1588,7 +1588,7 @@ impl Feed for FeatureTracks {
                 let markers = Markers::onsets(events.onsets.iter().copied().collect());
                 out.shapes(
                     &format!("{tag}.onsets"),
-                    marker_shapes(&markers, "#444444", 10).0,
+                    marker_shapes(&markers, crate::theme::LINE_COLOR, 10).0,
                 );
             }
         }

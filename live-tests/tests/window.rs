@@ -525,3 +525,51 @@ fn any_plot_updates_in_place() {
     assert!(live.page_errors().is_empty(), "{:?}", live.page_errors());
     live.close();
 }
+
+#[test]
+#[ignore = "needs Xvfb, WebKitWebDriver and a built html_view_app"]
+fn a_new_figure_keeps_the_controls_and_the_theme() {
+    use audio_samples_plotting::{AudioPlotting, Theme};
+    let audio = audio_samples::sine_wave::<f64>(
+        220.0,
+        Duration::from_secs(1),
+        std::num::NonZeroU32::new(8_000).expect("rate"),
+        0.5,
+    )
+    .expect("audio");
+    let plot = audio.plot_waveform().expect("plot");
+    let controls = Controls::new().slider("cutoff", Slider::new(20.0, 2_000.0).value(100.0));
+    let builder = LivePlot::builder()
+        .add_plot(&plot)
+        .controls(controls.clone())
+        .theme(Theme::dark());
+    let (window, live) = open(builder, 900, 500);
+    window
+        .eval("window.__slider = document.getElementById('control-cutoff'); return true")
+        .expect("eval");
+    for figures in 2..=4 {
+        live.set_figure(&plot);
+        window
+            .wait_for(&format!("window.__live.figures === {figures}"), WAIT)
+            .expect("the new figure is drawn");
+    }
+    // A rebuilt slider would end a drag.
+    assert_eq!(
+        window
+            .eval("return window.__slider === document.getElementById('control-cutoff')")
+            .expect("eval"),
+        Value::Bool(true)
+    );
+    assert_eq!(
+        window
+            .eval(
+                "const p = document.getElementById('plot'); return [p.layout.paper_bgcolor, \
+                 p.data[0].line.color, getComputedStyle(document.body).backgroundColor]"
+            )
+            .expect("eval"),
+        serde_json::json!(["#15110c", "#ffab19", "rgb(21, 17, 12)"])
+    );
+    shot(&window, "live_theme");
+    assert!(live.page_errors().is_empty(), "{:?}", live.page_errors());
+    live.close();
+}

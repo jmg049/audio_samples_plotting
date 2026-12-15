@@ -35,6 +35,9 @@ All notable changes to this project are documented here.
   (`SpectrumScaling::Unscaled` gives a filter's gain from its impulse response).
 - `Colormap`, the colour scales for spectrograms.
 - `CompositePlot::title` and `link_time_axes`.
+- `Theme`: colours and fonts for a whole plot, applied with `PlotUtils::theme` or
+  `LivePlotBuilder::theme`. `Theme::dark` and `Theme::light` are built in. Colours you
+  set yourself are kept.
 - `CompositePlot::compact` shows the time axis once under stacked plots, and
   `row_heights` sets how high each row is.
 - Examples for every plot type and overlay family, three recipes (inspect a

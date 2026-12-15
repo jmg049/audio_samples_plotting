@@ -28,28 +28,31 @@ pub(crate) fn page(title: &str) -> String {
 }
 
 const STYLE: &str = r#"
-html, body { margin: 0; height: 100%; overflow: hidden; background: #fff; color: #1f2328;
+:root { --background: #fff; --panel: #f6f8fa; --text: #1f2328; --grid: #d0d7de;
+  --accent: #1f6feb; --field: #fff; }
+html, body { margin: 0; height: 100%; overflow: hidden; background: var(--background);
+  color: var(--text);
   font: 13px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif; }
 #app { display: flex; height: 100vh; }
 #plot { flex: 1 1 auto; min-width: 0; height: 100vh; }
 #controls { flex: 0 0 240px; box-sizing: border-box; height: 100vh; overflow-y: auto;
-  padding: 16px 16px 8px; background: #f6f8fa; border-right: 1px solid #d0d7de; }
+  padding: 16px 16px 8px; background: var(--panel); border-right: 1px solid var(--grid); }
 #controls:empty { display: none; }
 .control { margin: 0 0 18px; }
 .control .head { display: flex; justify-content: space-between; align-items: baseline;
   gap: 8px; margin-bottom: 6px; }
 .control .name { font-weight: 600; }
-.control output { font-variant-numeric: tabular-nums; color: #57606a; white-space: nowrap; }
-.control input[type=range] { width: 100%; margin: 0; accent-color: #1f6feb; }
-.control select { width: 100%; padding: 4px 6px; border: 1px solid #d0d7de;
-  border-radius: 6px; background: #fff; font: inherit; }
+.control output { font-variant-numeric: tabular-nums; opacity: 0.75; white-space: nowrap; }
+.control input[type=range] { width: 100%; margin: 0; accent-color: var(--accent); }
+.control select { width: 100%; padding: 4px 6px; border: 1px solid var(--grid);
+  border-radius: 6px; background: var(--field); color: inherit; font: inherit; }
 .control.toggle label { display: flex; align-items: center; gap: 8px; cursor: pointer;
   font-weight: 600; }
-.control.toggle input { width: 16px; height: 16px; margin: 0; accent-color: #1f6feb; }
-.control button { width: 100%; padding: 6px 10px; border: 1px solid #d0d7de;
-  border-radius: 6px; background: #fff; font: inherit; font-weight: 600; cursor: pointer; }
-.control button:hover { background: #f3f4f6; }
-.control button:active { background: #e6e8eb; }
+.control.toggle input { width: 16px; height: 16px; margin: 0; accent-color: var(--accent); }
+.control button { width: 100%; padding: 6px 10px; border: 1px solid var(--grid);
+  border-radius: 6px; background: var(--field); color: inherit; font: inherit; font-weight: 600; cursor: pointer; }
+.control button:hover { border-color: var(--accent); }
+.control button:active { background: var(--grid); }
 "#;
 
 /// The page runtime. Frames are queued as they arrive and applied once per animation
@@ -187,6 +190,7 @@ const SCRIPT: &str = r#"
     switch (m.op) {
       case "figure":
         config = m.figure.config || {};
+        paint((m.figure.layout.meta || {}).theme);
         Plotly.react(plot, m.figure.data, m.figure.layout, config);
         drawn = true;
         live.figures++;
@@ -211,6 +215,16 @@ const SCRIPT: &str = r#"
         window.close();
         break;
     }
+  }
+
+  // Gives the page and the controls the colours of the figure's theme.
+  function paint(theme) {
+    const style = document.documentElement.style;
+    for (const k of ["background", "panel", "text", "grid", "accent"]) {
+      if (theme) style.setProperty("--" + k, theme[k]); else style.removeProperty("--" + k);
+    }
+    if (theme) style.setProperty("--field", theme.background);
+    else style.removeProperty("--field");
   }
 
   function num(v) { return Number.isNaN(v) ? null : v; }
