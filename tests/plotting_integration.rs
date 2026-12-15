@@ -239,3 +239,27 @@ fn json_and_html_files_are_written() {
     );
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn spectrogram_window_hop_and_smoothing() {
+    let audio = sine_wave::<f64>(440.0, Duration::from_secs(1), sample_rate!(16000), 0.5).unwrap();
+    let frames = |params: &SpectrogramPlotParams| {
+        let plot = audio.plot_spectrogram_with(params).unwrap();
+        let trace = plot.figure()["data"][0].clone();
+        (
+            trace["x"].as_array().unwrap().len(),
+            trace["zsmooth"].clone(),
+        )
+    };
+    let (coarse, blocks) = frames(&SpectrogramPlotParams::mel_db());
+    assert_eq!(blocks, false);
+    let fine = SpectrogramPlotParams::mel_db()
+        .fft(nzu!(1024), nzu!(128))
+        .smooth(true);
+    let (count, smooth) = frames(&fine);
+    assert_eq!(smooth, "fast");
+    assert!(count > 3 * coarse, "{count} frames, {coarse} before");
+    // A hop longer than the window is cut to its length.
+    let (count, _) = frames(&SpectrogramPlotParams::linear_db().fft(nzu!(512), nzu!(4096)));
+    assert!((31..=33).contains(&count), "{count}");
+}

@@ -25,7 +25,9 @@
 //!
 //! Spectrograms take the overlays of [`TimeOverlays`].
 
-use serde_json::json;
+use core::num::NonZeroUsize;
+
+use serde_json::{Value, json};
 use spectrograms::{GammatoneParams, LogHzParams, LogParams, MelParams, SpectrogramParams};
 
 use audio_samples::{AudioSampleResult, AudioSamples, AudioTransforms, StandardSample, nzu};
@@ -137,19 +139,27 @@ pub struct SpectrogramPlotParams {
     /// Padding on each side of the automatic range, as a fraction of it.
     /// Default 0.4.
     pub freq_range_padding: Option<f64>,
+    /// Blends between neighbouring values instead of drawing each as a block. Default
+    /// `false`.
+    pub smooth: bool,
 }
 
 plot_params_setters!(SpectrogramPlotParams);
 
 /// The STFT of the presets: 2048-sample Hann window, 512-sample hop, centred frames.
 fn preset_stft() -> SpectrogramParams {
+    stft(nzu!(2048), nzu!(512))
+}
+
+/// An STFT with a Hann window and centred frames. `hop` is at most `n_fft`.
+fn stft(n_fft: NonZeroUsize, hop: NonZeroUsize) -> SpectrogramParams {
     // SAFETY: sample_rate, n_fft and hop_size, the fields `build_unchecked`
-    // needs, are all set.
+    // needs, are all set, and the hop is not longer than the window.
     unsafe {
         SpectrogramParams::builder()
             .sample_rate(44100.0)
-            .n_fft(nzu!(2048))
-            .hop_size(nzu!(512))
+            .n_fft(n_fft)
+            .hop_size(hop.min(n_fft))
             .window(spectrograms::WindowType::Hanning)
             .centre(true)
             .build_unchecked()
@@ -178,6 +188,7 @@ impl SpectrogramPlotParams {
             time_range: None,
             auto_zoom_freq: true,
             freq_range_padding: None,
+            smooth: false,
         }
     }
 
@@ -244,6 +255,21 @@ impl SpectrogramPlotParams {
     #[must_use]
     pub fn stft_params(mut self, stft_params: SpectrogramParams) -> Self {
         self.stft_params = Some(stft_params);
+        self
+    }
+
+    /// Sets the STFT to a Hann window of `n_fft` samples that moves `hop` samples at a
+    /// time. A longer window separates close frequencies, a shorter hop follows fast
+    /// changes. A hop longer than the window is cut to its length. Default: 2048 and 512.
+    #[must_use]
+    pub fn fft(self, n_fft: NonZeroUsize, hop: NonZeroUsize) -> Self {
+        self.stft_params(stft(n_fft, hop))
+    }
+
+    /// Blends between neighbouring values instead of drawing each as a block.
+    #[must_use]
+    pub const fn smooth(mut self, smooth: bool) -> Self {
+        self.smooth = smooth;
         self
     }
 
@@ -526,6 +552,13 @@ pub(crate) fn create<T: StandardSample>(
         ChannelManagementStrategy::Separate(layout) if count > 1 => Some(layout),
         _ => None,
     };
+    // Plotly's "fast" smoothing is done by the browser while it scales the image, but
+    // needs evenly spaced values, which a logarithmic axis does not have.
+    let zsmooth = match (params.smooth, axis) {
+        (false, _) => Value::Bool(false),
+        (true, FreqAxis::Log) => json!("best"),
+        (true, _) => json!("fast"),
+    };
     for (i, data) in panels.iter().enumerate() {
         let (x, y) = match layout {
             Some(Layout::Horizontal) => (axis_id('x', i + 1), "y".to_owned()),
@@ -546,6 +579,7 @@ pub(crate) fn create<T: StandardSample>(
             "y": freqs,
             "z": data.data,
             "coloraxis": "coloraxis",
+            "zsmooth": zsmooth,
             "xaxis": x,
             "yaxis": y,
             "hovertemplate": hover,

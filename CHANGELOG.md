@@ -38,6 +38,8 @@ All notable changes to this project are documented here.
 - `Theme`: colours and fonts for a whole plot, applied with `PlotUtils::theme` or
   `LivePlotBuilder::theme`. `Theme::dark` and `Theme::light` are built in. Colours you
   set yourself are kept.
+- `SpectrogramPlotParams::fft` sets the window and hop in samples, and `smooth` blends
+  between values instead of drawing blocks.
 - `CompositePlot::compact` shows the time axis once under stacked plots, and
   `row_heights` sets how high each row is.
 - Examples for every plot type and overlay family, three recipes (inspect a
