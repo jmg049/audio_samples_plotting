@@ -43,6 +43,18 @@ pub trait PlotUtils {
     /// expect the figure they built: keep the existing traces and axes in place.
     fn figure_mut(&mut self) -> &mut Value;
 
+    /// Restyles the plot with `theme`: background, text, grid, line colours and colour
+    /// scale. Apply it after everything else, since it changes what is there now.
+    /// Colours you chose yourself stay; see [`Theme`](crate::Theme).
+    #[must_use]
+    fn theme(mut self, theme: &crate::Theme) -> Self
+    where
+        Self: Sized,
+    {
+        theme.apply(self.figure_mut());
+        self
+    }
+
     /// A complete HTML page that draws the plot and fills the browser window.
     ///
     /// The page loads Plotly.js from its CDN, so it needs network access when
@@ -362,6 +374,14 @@ fn page_title(figure: &Value) -> String {
         .to_owned()
 }
 
+/// `value` without the characters that could end a CSS declaration or a style element.
+fn css_value(value: &str) -> String {
+    value
+        .chars()
+        .filter(|c| !matches!(c, '<' | '>' | '{' | '}' | ';'))
+        .collect()
+}
+
 /// A complete page that draws `figure` into a full-window element with id `plot`.
 pub(crate) fn page(figure: &Value) -> String {
     format!(
@@ -371,7 +391,7 @@ pub(crate) fn page(figure: &Value) -> String {
 <meta charset="utf-8">
 <title>{title}</title>
 <script src="{PLOTLY_JS}"></script>
-<style>html, body {{ margin: 0; height: 100%; }} #plot {{ width: 100vw; height: 100vh; }}</style>
+<style>html, body {{ margin: 0; height: 100%; background: {background}; }} #plot {{ width: 100vw; height: 100vh; }}</style>
 </head>
 <body>
 <div id="plot"></div>
@@ -383,6 +403,7 @@ Plotly.newPlot("plot", figure.data, figure.layout, figure.config);
 </html>
 "#,
         title = escape_html(&page_title(figure)),
+        background = css_value(figure["layout"]["paper_bgcolor"].as_str().unwrap_or("#fff")),
         json = script_json(figure),
     )
 }

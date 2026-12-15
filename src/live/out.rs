@@ -6,6 +6,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use html_view::{Channel, ChannelError};
 use serde_json::Value;
 
+use crate::Theme;
+
 #[derive(Debug, Default)]
 pub struct Counters {
     pub ticks: AtomicU64,
@@ -21,6 +23,8 @@ pub struct Outbox<'a> {
     pub channel: &'a Channel,
     pub counters: &'a Counters,
     pub overlays: &'a mut Overlays,
+    /// Gives overlay shapes their colours.
+    pub theme: Option<&'a Theme>,
     pub closed: bool,
 }
 
@@ -45,7 +49,12 @@ impl Outbox<'_> {
     }
 
     /// Replaces the overlay shapes of group `name`.
-    pub fn shapes(&mut self, name: &str, shapes: Vec<Value>) {
+    pub fn shapes(&mut self, name: &str, mut shapes: Vec<Value>) {
+        if let Some(theme) = self.theme {
+            for shape in &mut shapes {
+                theme.recolor(shape);
+            }
+        }
         self.overlays.set(name, shapes);
     }
 }

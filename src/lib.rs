@@ -108,6 +108,7 @@ pub mod overlays;
 pub mod phase_spectrum;
 pub mod spectrograms;
 pub mod spectrum;
+pub mod theme;
 pub mod waveform;
 
 pub use composite::{CompositeLayout, CompositePlot};
@@ -117,6 +118,7 @@ pub use overlays::{Markers, Regions, TimeOverlays, Track};
 pub use phase_spectrum::{PhaseSpectrumParams, PhaseSpectrumPlot};
 pub use spectrograms::{SpectrogramPlot, SpectrogramPlotParams, SpectrogramType};
 pub use spectrum::{MagnitudeSpectrumParams, MagnitudeSpectrumPlot, SpectrumScaling};
+pub use theme::Theme;
 pub use waveform::{WaveformPlot, WaveformPlotParams};
 
 use core::num::NonZeroUsize;

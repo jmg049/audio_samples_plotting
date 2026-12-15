@@ -64,6 +64,31 @@ Three recipes put these together:
   waveforms and spectra side by side.
 - `recipe_filter_design`: a filter's gain and phase, and the filter applied to noise.
 
+## Themes
+
+`theme` restyles any finished plot: background, text, grid, line colours and colour
+scale. Colours you chose yourself stay as they are. `compact` and `row_heights` arrange
+stacked plots around one time axis.
+
+```rust
+use audio_samples::{sample_rate, sine_wave};
+use audio_samples_plotting::{AudioPlotting, CompositePlot, PlotUtils, Theme};
+use std::time::Duration;
+
+let audio = sine_wave::<f64>(440.0, Duration::from_secs(1), sample_rate!(44100), 0.8)?;
+let page = CompositePlot::new()
+    .add_plot(audio.plot_waveform()?)
+    .add_plot(audio.plot_spectrogram()?)
+    .compact(true)
+    .row_heights([1.0, 2.0])
+    .build()?
+    .theme(&Theme::dark());
+page.save("recording.html")?;
+```
+
+`Theme::light()` suits documents and print. Every field of a `Theme` can be changed.
+Live plots take one through `LivePlotBuilder::theme`, which also colours the controls.
+
 ## Live plots
 
 With the `live` feature, a plot can change while your program runs. `LivePlot` opens

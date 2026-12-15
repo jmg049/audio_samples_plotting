@@ -55,7 +55,7 @@ impl OverlayTarget for WaveformPlot {
     }
 
     fn line_color(&self) -> &'static str {
-        "#444444"
+        crate::theme::LINE_COLOR
     }
 
     fn label_size(&self) -> usize {
