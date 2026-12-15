@@ -18,7 +18,7 @@
 # `release` environment, then publish the first version by hand.
 #
 # The tests with the `educational` feature need the next audio_samples release (the one without
-# its own plotting); the `live` features need the next html_view release. They fail until then.
+# its own plotting). They fail until then.
 name: Release
 
 on:

@@ -10,9 +10,9 @@ description = "Window tests of the live plots, driven through html_view_harness.
 
 [dev-dependencies]
 audio_samples_plotting = { path = "..", features = ["live-streaming"] }
-audio_samples = { version = "3.0.0", features = ["iir-filtering"] }
-audio_samples_streaming = "0.1.0"
-html_view = "0.2.2"
+audio_samples = { version = "4.0.0", features = ["iir-filtering"] }
+audio_samples_streaming = "0.2.0"
+html_view = "0.3.0"
 html_view_harness = { git = "https://github.com/jmg049/HTMLView" }
 ndarray = "0.17"
 serde_json = "1"
