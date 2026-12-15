@@ -35,6 +35,8 @@ All notable changes to this project are documented here.
   (`SpectrumScaling::Unscaled` gives a filter's gain from its impulse response).
 - `Colormap`, the colour scales for spectrograms.
 - `CompositePlot::title` and `link_time_axes`.
+- `CompositePlot::compact` shows the time axis once under stacked plots, and
+  `row_heights` sets how high each row is.
 - Examples for every plot type and overlay family, three recipes (inspect a
   recording, before and after an effect, a filter design view), and
   `scripts/gallery.sh`, which runs them all and builds a gallery page.
