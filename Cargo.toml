@@ -78,16 +78,16 @@ doc_markdown = "allow"
 incompatible_msrv = "warn"
 
 [dependencies]
-audio_samples = { version = "3.0.0", features = ["channels", "transforms", "editing"] }
-spectrograms = "2.2.1"
+audio_samples = { version = "4.0.0", features = ["channels", "transforms", "editing"] }
+spectrograms = "2.3.0"
 ndarray = "0.17"
 serde_json = "1.0.150"
 plotly_static = { version = "0.1.0", features = [
     "chromedriver",
     "webdriver_download",
 ], optional = true }
-html_view = { version = "0.2.2", optional = true }
-audio_samples_streaming = { version = "0.1.0", optional = true }
+html_view = { version = "0.3.0", optional = true }
+audio_samples_streaming = { version = "0.2.0", optional = true }
 non-empty-slice = { version = "0.6", optional = true }
 
 [features]
@@ -108,7 +108,7 @@ live-streaming = ["live", "dep:audio_samples_streaming"]
 live-device = ["live-streaming", "audio_samples_streaming/device"]
 
 [dev-dependencies]
-audio_samples = { version = "3.0.0", features = [
+audio_samples = { version = "4.0.0", features = [
     "channels",
     "transforms",
     "editing",
