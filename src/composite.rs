@@ -31,6 +31,9 @@ use crate::figure::{
 /// Space between rows, as a fraction of the page height. It holds the time
 /// axis labels of one row and the title of the next.
 const ROW_GAP: f64 = 0.14;
+/// Space between rows of a [`compact`](CompositePlot::compact) composite, which holds
+/// the title of the next row only.
+const COMPACT_ROW_GAP: f64 = 0.05;
 /// Space between columns, as a fraction of the page width.
 const COLUMN_GAP: f64 = 0.08;
 /// Width kept free at the right of a cell for a colour bar.
@@ -67,6 +70,8 @@ pub struct CompositePlot {
     layout: CompositeLayout,
     title: Option<String>,
     link_time_axes: bool,
+    compact: bool,
+    row_heights: Vec<f64>,
     figure: Figure,
 }
 
@@ -94,6 +99,8 @@ impl CompositePlot {
             layout: CompositeLayout::Vertical,
             title: None,
             link_time_axes: true,
+            compact: false,
+            row_heights: Vec::new(),
             figure: Figure::new(),
         }
     }
@@ -131,12 +138,31 @@ impl CompositePlot {
         self
     }
 
+    /// Shows the time axis only under the lowest plot of each column, and closes the gap
+    /// between rows. It applies while the time axes are linked. Default `false`.
+    #[must_use]
+    pub fn compact(mut self, compact: bool) -> Self {
+        self.compact = compact;
+        self.rebuild();
+        self
+    }
+
+    /// Sets the heights of the rows from the top, relative to each other: `[1.0, 2.0]`
+    /// makes the second row twice as high as the first. Rows without a value have
+    /// height 1. Default: all the same.
+    #[must_use]
+    pub fn row_heights(mut self, heights: impl Into<Vec<f64>>) -> Self {
+        self.row_heights = heights.into();
+        self.rebuild();
+        self
+    }
+
     /// Checks the composite and returns it.
     ///
     /// # Errors
     ///
-    /// A parameter error if no plot was added, or a grid has no cells or
-    /// fewer cells than plots.
+    /// A parameter error if no plot was added, a grid has no cells or fewer
+    /// cells than plots, or a row height is not a positive number.
     pub fn build(self) -> AudioSampleResult<Self> {
         if self.parts.is_empty() {
             return Err(ParameterError::invalid_value(
@@ -157,6 +183,13 @@ impl CompositePlot {
                 )
                 .into());
             }
+        }
+        if let Some(bad) = self.row_heights.iter().find(|h| !is_height(**h)) {
+            return Err(ParameterError::invalid_value(
+                "row_heights",
+                format!("a row height must be a positive number, not {bad}"),
+            )
+            .into());
         }
         Ok(self)
     }
@@ -184,14 +217,20 @@ impl CompositePlot {
             let room = &mut column_room[index % cols];
             *room = room.max(right_room(part));
         }
+        let compact = self.compact && self.link_time_axes;
+        let row_gap = if compact { COMPACT_ROW_GAP } else { ROW_GAP };
+        let heights: Vec<f64> = (0..rows)
+            .map(|r| self.row_heights.get(r).copied().filter(|h| is_height(*h)))
+            .map(|h| h.unwrap_or(1.0))
+            .collect();
         for (index, part) in self.parts.iter().enumerate() {
             let (row, col) = (index / cols, index % cols);
             if row >= rows {
                 break;
             }
             let cell = Cell {
-                x: span(col, cols, false),
-                y: span(row, rows, true),
+                x: span(col, cols),
+                y: row_span(row, &heights, row_gap),
             };
             let room = column_room[col];
             add_part(
@@ -203,6 +242,17 @@ impl CompositePlot {
                 &mut next,
                 &mut time_axes,
             );
+            // With another plot below, its time axis serves this one too.
+            let below = index + cols < self.parts.len() && row + 1 < rows;
+            if compact && below {
+                let first = next.x - x_axes(part) + 1;
+                for n in first..=next.x {
+                    figure.set_axis(
+                        &axis_id('x', n),
+                        json!({"showticklabels": false, "title": {"text": ""}}),
+                    );
+                }
+            }
         }
         if self.link_time_axes {
             if let Some((first, rest)) = time_axes.split_first() {
@@ -240,16 +290,43 @@ struct Offsets {
     coloraxis: usize,
 }
 
-/// The span of cell `index` of `count`, from the top or the left.
-fn span(index: usize, count: usize, from_top: bool) -> [f64; 2] {
-    let gap = if from_top { ROW_GAP } else { COLUMN_GAP };
-    let size = (1.0 - gap * (count as f64 - 1.0)) / count as f64;
-    let start = index as f64 * (size + gap);
-    if from_top {
-        [1.0 - start - size, 1.0 - start]
-    } else {
-        [start, start + size]
-    }
+/// The span of column `index` of `count`, from the left.
+fn span(index: usize, count: usize) -> [f64; 2] {
+    let size = (1.0 - COLUMN_GAP * (count as f64 - 1.0)) / count as f64;
+    let start = index as f64 * (size + COLUMN_GAP);
+    [start, start + size]
+}
+
+/// The span of row `index`, from the top, of rows with the relative `heights`.
+fn row_span(index: usize, heights: &[f64], gap: f64) -> [f64; 2] {
+    let unit = (1.0 - gap * (heights.len() as f64 - 1.0)) / heights.iter().sum::<f64>();
+    let start = heights[..index].iter().sum::<f64>() * unit + index as f64 * gap;
+    [1.0 - start - heights[index] * unit, 1.0 - start]
+}
+
+fn is_height(height: f64) -> bool {
+    height.is_finite() && height > 0.0
+}
+
+/// The number of horizontal axes `part` uses.
+fn x_axes(part: &Value) -> usize {
+    axis_count(part, 'x')
+}
+
+/// The highest axis number `part` uses for `letter`; at least 1.
+fn axis_count(part: &Value, letter: char) -> usize {
+    let layout = part["layout"].as_object();
+    let from_layout = layout
+        .into_iter()
+        .flat_map(Map::keys)
+        .filter_map(|k| axis_number_of_key(k, letter));
+    let traces = part["data"].as_array().map_or(&[][..], Vec::as_slice);
+    let from_traces = traces.iter().filter_map(|t| {
+        t.get(format!("{letter}axis"))
+            .and_then(Value::as_str)
+            .and_then(|id| axis_number(id, letter))
+    });
+    from_layout.chain(from_traces).max().unwrap_or(1)
 }
 
 /// Maps `value` in `[0, 1]` into `range`.
@@ -343,16 +420,7 @@ fn add_part(
     });
 
     // Axis numbers in this part, and their new numbers.
-    let used = |letter: char| -> usize {
-        let from_layout = layout.keys().filter_map(|k| axis_number_of_key(k, letter));
-        let from_traces = traces.iter().filter_map(|t| {
-            t.get(format!("{letter}axis"))
-                .and_then(Value::as_str)
-                .and_then(|id| axis_number(id, letter))
-        });
-        from_layout.chain(from_traces).max().unwrap_or(1)
-    };
-    let (x_count, y_count) = (used('x'), used('y'));
+    let (x_count, y_count) = (x_axes(part), axis_count(part, 'y'));
     let offsets = (next.x, next.y);
     next.x += x_count;
     next.y += y_count;
@@ -535,6 +603,38 @@ mod tests {
     }
 
     #[test]
+    fn compact_rows_share_the_lowest_time_axis() {
+        let audio =
+            sine_wave::<f64>(440.0, Duration::from_millis(500), sample_rate!(16000), 0.5).unwrap();
+        let page = CompositePlot::new()
+            .add_plot(audio.plot_waveform().unwrap())
+            .add_plot(audio.plot_spectrogram().unwrap())
+            .compact(true)
+            .row_heights([1.0, 3.0])
+            .build()
+            .unwrap();
+        let layout = &page.figure()["layout"];
+        assert_eq!(layout["xaxis"]["showticklabels"], false);
+        assert_eq!(layout["xaxis"]["title"]["text"], "");
+        assert_eq!(layout["xaxis2"]["title"]["text"], "Time (s)");
+        let height = |key: &str| {
+            let d = &layout[key]["domain"];
+            d[1].as_f64().unwrap() - d[0].as_f64().unwrap()
+        };
+        assert!((height("yaxis2") - 3.0 * height("yaxis")).abs() < 1e-9);
+    }
+
+    #[test]
+    fn row_heights_must_be_positive() {
+        let audio =
+            sine_wave::<f64>(440.0, Duration::from_millis(50), sample_rate!(8000), 0.5).unwrap();
+        for bad in [0.0, -1.0, f64::NAN, f64::INFINITY] {
+            let page = CompositePlot::new().add_plot(audio.plot_waveform().unwrap());
+            assert!(page.row_heights([bad]).build().is_err());
+        }
+    }
+
+    #[test]
     fn panels_and_paper_shapes_move_into_their_cell() {
         let audio =
             stereo_sine_wave::<f64>(440.0, Duration::from_millis(200), sample_rate!(8000), 0.5)
@@ -547,7 +647,7 @@ mod tests {
             .unwrap();
         let fig = page.figure();
         // Second part: two panels, renumbered to y3 and y4, inside the lower cell.
-        let cell = span(1, 2, true);
+        let cell = row_span(1, &[1.0, 1.0], ROW_GAP);
         for key in ["yaxis3", "yaxis4"] {
             let d = &fig["layout"][key]["domain"];
             assert!(d[0].as_f64().unwrap() >= cell[0] - 1e-9);
