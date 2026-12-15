@@ -101,6 +101,8 @@ All notable changes to this project are documented here.
 
 ### Fixed
 
+- A slider beside a live plot can be dragged while each value calls
+  `LivePlot::set_figure`. Each new figure rebuilt the controls, which ended the drag.
 - Waveform `color` and `line_width` are applied, and so are the grid and font
   size settings of every plot.
 - Spectrogram overlays given in Hz land on the frequency axis in its unit; on a

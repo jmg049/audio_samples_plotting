@@ -666,7 +666,8 @@ impl LivePlot {
 
     /// Replaces the whole figure, for a change of structure such as a new trace or panel.
     /// Live views keep feeding traces whose tags they find in the new figure, and the
-    /// update methods keep naming traces by index.
+    /// update methods keep naming traces by index. The controls stay as they are, so a
+    /// slider can be dragged while each value draws a new figure.
     pub fn set_figure(&self, plot: &impl PlotUtils) {
         let mut p = self.pending();
         p.figure = plot.figure().clone();
@@ -791,15 +792,21 @@ fn time_axes(figure: &Value) -> Vec<String> {
     axes
 }
 
-/// Sends the figure, the controls and every stream, as for a newly loaded page.
+/// Sends everything a newly loaded page needs: the controls, the figure and the streams.
 fn send_all(shared: &Shared, p: &mut Pending) -> Result<(), ChannelError> {
+    if !shared.controls.is_empty() {
+        shared.channel.send(&shared.controls.message())?;
+    }
+    send_figure(shared, p)
+}
+
+/// Sends the figure and every stream. The page rebuilds its controls when they are sent,
+/// which would end a drag, so a new figure goes without them.
+fn send_figure(shared: &Shared, p: &mut Pending) -> Result<(), ChannelError> {
     shared
         .channel
         .send(&json!({"op": "figure", "figure": p.figure}))?;
     shared.counters.figures.fetch_add(1, Ordering::Relaxed);
-    if !shared.controls.is_empty() {
-        shared.channel.send(&shared.controls.message())?;
-    }
     for view in &shared.views {
         for spec in view.streams() {
             shared.channel.send(&spec.message())?;
@@ -912,8 +919,10 @@ fn tick(shared: &Shared, hellos: &mut u32, frame: &mut Vec<f64>) -> Result<(), C
     }
 
     let mut p = lock(&shared.pending);
-    if resend || p.figure_changed {
+    if resend {
         send_all(shared, &mut p)?;
+    } else if p.figure_changed {
+        send_figure(shared, &mut p)?;
     }
     for spec in std::mem::take(&mut p.new_specs) {
         shared.channel.send(&spec.message())?;
