@@ -670,9 +670,8 @@ fn detect_frequency_range(spec_data: &SpectrogramData, padding_fraction: f64) ->
 
     // Compute total energy per frequency bin (sum across time)
     let mut freq_energy: Vec<f64> = vec![0.0; n_freq_bins];
-    for (freq_idx, bin_energy) in freq_energy.iter_mut().enumerate().take(n_freq_bins) {
-        for time_idx in 0..n_time_bins {
-            let val = spec_data.data[freq_idx][time_idx];
+    for (bin_energy, row) in freq_energy.iter_mut().zip(&spec_data.data) {
+        for &val in row.iter().take(n_time_bins) {
             // For dB values, convert back to linear scale for energy calculation
             let energy = if val < 0.0 {
                 // Assume dB scale: dB = 20*log10(amplitude), so amplitude = 10^(dB/20)

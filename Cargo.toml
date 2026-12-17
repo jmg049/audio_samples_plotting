@@ -6,7 +6,6 @@ rust-version = "1.95"
 authors = ["Jack Geraghty <jgeraghty049@gmail.com>"]
 license = "MIT"
 readme = "README.md"
-homepage = "https://github.com/jmg049/audio_samples_plotting"
 repository = "https://github.com/jmg049/audio_samples_plotting"
 documentation = "https://docs.rs/audio_samples_plotting"
 description = "Interactive Plotly plots of audio_samples audio: waveforms, spectrograms, spectra, Lissajous plots, feature matrices and overlays, as self-contained HTML."
