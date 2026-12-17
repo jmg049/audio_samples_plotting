@@ -18,7 +18,7 @@ concurrency:
 env:
   CARGO_TERM_COLOR: always
   RUST_TOOLCHAIN: "1.99.1"
-  ALL_FEATURES: html_view,educational
+  ALL_FEATURES: html_view,educational,live-streaming
 
 jobs:
   fmt:
@@ -44,6 +44,8 @@ jobs:
           - "html_view"
           - "educational"
           - "html_view,educational"
+          - "live-streaming"
+          - "html_view,educational,live-streaming"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
