@@ -13,12 +13,6 @@
 #
 # Trusted publisher on crates.io: owner jmg049, repository audio_samples_plotting,
 # workflow release.yml, environment release.
-#
-# This repository is new: create it on GitHub, add it as `origin`, create the
-# `release` environment, then publish the first version by hand.
-#
-# The tests with the `educational` feature need the next audio_samples release (the one without
-# its own plotting). They fail until then.
 name: Release
 
 on:
@@ -84,7 +78,7 @@ jobs:
         run: |
           rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal --no-self-update
           rustup default "$RUST_TOOLCHAIN"
-      - run: cargo test --features html_view,educational
+      - run: cargo test --features html_view,educational,live-streaming
 
   dry-run:
     if: github.event_name == 'workflow_dispatch' && inputs.dry_run
